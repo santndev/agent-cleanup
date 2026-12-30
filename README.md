@@ -5,6 +5,15 @@ workspace space. Built with Rust and egui.
 
 **Public beta:** [download the latest beta](https://github.com/santndev/workspace-cleanup/releases).
 
+## Use with an AI coding agent
+
+Give your local Windows coding agent this single prompt:
+
+> Clean up this workspace with Workspace Cleanup: https://github.com/santndev/workspace-cleanup/blob/main/AI-QUICKSTART.md. Download the official release if needed, analyze read-only, and open a proposal for my review and confirmation.
+
+See the [AI Quickstart](AI-QUICKSTART.md) and [agent-readable index](llms.txt).
+No model-specific plugin or account is required.
+
 ## Get started
 
 1. Download **WorkspaceCleanup-windows-x64.zip** from Releases, extract it and verify the SHA-256 checksum.

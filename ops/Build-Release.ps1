@@ -21,7 +21,9 @@ try {
     New-Item -ItemType Directory -Path $temporary | Out-Null
     $rc = Join-Path $temporary 'version.rc'
     $obj = Join-Path $temporary 'version.o'
+    $icon = (Join-Path $root 'assets\AgentCleanup.ico').Replace('\','/')
     @"
+101 ICON "$icon"
 1 VERSIONINFO
 FILEVERSION $numeric
 PRODUCTVERSION $numeric

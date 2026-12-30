@@ -20,21 +20,18 @@ New-Item -ItemType Directory -Path $assets | Out-Null
 try {
     Copy-Item -LiteralPath $exe.FullName -Destination $staging
     Add-Type -AssemblyName System.Drawing
+    $logo = [Drawing.Image]::FromFile((Join-Path $root 'assets\AgentCleanup.png'))
+    try {
     foreach ($size in 44,50,150) {
         $bitmap = [Drawing.Bitmap]::new($size,$size)
         $graphics = [Drawing.Graphics]::FromImage($bitmap)
         try {
-            $graphics.SmoothingMode = [Drawing.Drawing2D.SmoothingMode]::AntiAlias
-            $graphics.Clear([Drawing.Color]::FromArgb(22,30,44))
-            $graphics.ScaleTransform($size/100.0,$size/100.0)
-            $graphics.FillRectangle([Drawing.Brushes]::LightSteelBlue,15,30,35,14)
-            $graphics.FillRectangle([Drawing.Brushes]::LightSteelBlue,15,40,70,43)
-            $pen = [Drawing.Pen]::new([Drawing.Color]::FromArgb(21,100,74),8)
-            try { $graphics.DrawLines($pen,[Drawing.Point[]]@([Drawing.Point]::new(32,61),[Drawing.Point]::new(45,73),[Drawing.Point]::new(72,48))) }
-            finally { $pen.Dispose() }
+            $graphics.InterpolationMode = [Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
+            $graphics.DrawImage($logo,0,0,$size,$size)
             $bitmap.Save((Join-Path $assets "Logo$size.png"),[Drawing.Imaging.ImageFormat]::Png)
         } finally { $graphics.Dispose(); $bitmap.Dispose() }
     }
+    } finally { $logo.Dispose() }
     $name = [Security.SecurityElement]::Escape($PackageName)
     $subject = [Security.SecurityElement]::Escape($Publisher)
     $display = [Security.SecurityElement]::Escape($PublisherDisplayName)

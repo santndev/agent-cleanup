@@ -1268,6 +1268,12 @@ fn main() -> eframe::Result {
         "AgentCleanup",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
+                .with_icon(
+                    eframe::icon_data::from_png_bytes(include_bytes!(
+                        "../assets/AgentCleanup-icon.png"
+                    ))
+                    .expect("Embedded AgentCleanup icon"),
+                )
                 .with_inner_size([1190., 630.])
                 .with_min_inner_size([820., 480.]),
             ..Default::default()

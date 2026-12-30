@@ -1,5 +1,7 @@
 # AgentCleanup
 
+![AgentCleanup logo](assets/AgentCleanup-icon.png)
+
 **Human-approved cleanup for AI coding agents.**
 
 AI agents discover caches, build output and temporary files, but repeated

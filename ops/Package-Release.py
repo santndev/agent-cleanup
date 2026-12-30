@@ -13,6 +13,7 @@ files = {
     **{name: root / name for name in (
         "README.md", "LICENSE", "THIRD_PARTY_NOTICES.txt", "PRIVACY.md",
         "RELEASE_NOTES.md", "SECURITY.md",
+        "assets/AgentCleanup-icon.png",
         "examples/proposal.schema.json", "examples/proposal.json",
         "adapter/Open-WorkspaceCleanup.ps1", "adapter/SKILL.md",
     )},

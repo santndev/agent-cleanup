@@ -9,6 +9,14 @@ on:
         description: Request SignPath Foundation signing for a new beta on main
         type: boolean
         default: false
+      build_msix:
+        description: Build MSIX for Store or package validation
+        type: boolean
+        default: false
+      store_package_version:
+        description: Store package version (fourth component must be zero)
+        type: string
+        default: '0.2.0.0'
 permissions:
   contents: read
   actions: read
@@ -117,4 +125,29 @@ jobs:
             dist/WorkspaceCleanup.exe
             dist/WorkspaceCleanup-windows-x64.zip
             dist/SHA256SUMS.txt
+          if-no-files-found: error
+      - name: Build and verify MSIX
+        if: inputs.build_msix
+        shell: pwsh
+        env:
+          STORE_NAME: ${{ vars.STORE_PACKAGE_NAME }}
+          STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
+          STORE_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
+          STORE_VERSION: ${{ inputs.store_package_version }}
+        run: |
+          if (!$env:STORE_NAME -and !$env:STORE_PUBLISHER -and !$env:STORE_DISPLAY_NAME) {
+            $env:STORE_NAME = 'WorkspaceCleanup.Validation'
+            $env:STORE_PUBLISHER = 'CN=WorkspaceCleanup Validation'
+            $env:STORE_DISPLAY_NAME = 'Workspace Cleanup Validation'
+          }
+          if (!$env:STORE_NAME -or !$env:STORE_PUBLISHER -or !$env:STORE_DISPLAY_NAME) { throw 'Incomplete Store identity configuration.' }
+          ./ops/Build-MSIX.ps1 -PackageName $env:STORE_NAME -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_DISPLAY_NAME -PackageVersion $env:STORE_VERSION
+          python -c "import zipfile,pathlib; z=zipfile.ZipFile('dist/WorkspaceCleanup-x64.msix'); assert z.testzip() is None; assert z.read('WorkspaceCleanup.exe')==pathlib.Path('dist/WorkspaceCleanup.exe').read_bytes(); assert {'AppxManifest.xml','AppxBlockMap.xml','Assets/Logo44.png','Assets/Logo50.png','Assets/Logo150.png'} <= set(z.namelist()); print('MSIX package integrity verified')"
+          if ($LASTEXITCODE -ne 0) { throw 'MSIX content verification failed.' }
+      - name: Upload MSIX
+        if: inputs.build_msix
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ${{ vars.STORE_PACKAGE_NAME && 'store-msix' || 'msix-validation' }}
+          path: dist/WorkspaceCleanup-x64.msix
           if-no-files-found: error

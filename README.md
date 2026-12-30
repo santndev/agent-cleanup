@@ -93,6 +93,21 @@ Get-FileHash .\WorkspaceCleanup.exe -Algorithm SHA256
 
 Compare against SHA256SUMS.txt from the same release.
 
+## Code signing policy
+
+The project has applied for free code signing from SignPath Foundation.
+Current releases are unsigned until the application is approved and a signed
+release is verified. The maintainer [santndev](https://github.com/santndev)
+is responsible for commits, reviews and release approvals. See the
+[privacy policy](PRIVACY.md).
+
+After enrollment, configure the GitHub Actions secret `SIGNPATH_API_TOKEN` and
+repository variables `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`,
+`SIGNPATH_POLICY_SLUG`, and `SIGNPATH_ARTIFACT_SLUG` with the assigned values.
+The Windows x64 CI workflow accepts `sign_release` on main for a new beta.
+The signing request requires manual approval. The workflow verifies the
+timestamped signature and packages the signed EXE before publishing artifacts.
+
 ## Build from source
 
 Install Rust 1.101.0 for x86_64-pc-windows-gnu, Git for Windows, and MinGW-w64

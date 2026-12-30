@@ -4,15 +4,21 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      sign_release:
+        description: Request SignPath Foundation signing for a new beta on main
+        type: boolean
+        default: false
 permissions:
   contents: read
+  actions: read
 concurrency:
-  group: windows-ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: windows-ci-${{ github.ref }}-${{ inputs.sign_release || false }}
+  cancel-in-progress: ${{ !inputs.sign_release }}
 jobs:
   windows-gnu:
     runs-on: windows-2025
-    timeout-minutes: 35
+    timeout-minutes: ${{ inputs.sign_release && 90 || 35 }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
@@ -46,3 +52,67 @@ jobs:
         run: |
           Get-Item ./dist/WorkspaceCleanup.exe | Select-Object Name,Length,VersionInfo
           Get-FileHash ./dist/WorkspaceCleanup.exe -Algorithm SHA256
+      - name: Validate signing release prerequisites
+        if: inputs.sign_release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNPATH_ORGANIZATION_ID: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          SIGNPATH_PROJECT_SLUG: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          SIGNPATH_POLICY_SLUG: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          SIGNPATH_ARTIFACT_SLUG: ${{ vars.SIGNPATH_ARTIFACT_SLUG }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw 'Signed releases must build main.' }
+          foreach ($name in 'SIGNPATH_ORGANIZATION_ID','SIGNPATH_PROJECT_SLUG','SIGNPATH_POLICY_SLUG','SIGNPATH_ARTIFACT_SLUG') {
+            if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing repository variable $name" }
+          }
+          $version = (Get-Item ./dist/WorkspaceCleanup.exe).VersionInfo.ProductVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+-beta\.\d+$') { throw 'Expected a beta version.' }
+          $tags = gh api --paginate "repos/$env:GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name'
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot check existing release tags.' }
+          if ($tags -contains "v$version") { throw 'Bump the beta version before signing.' }
+      - name: Upload unsigned executable
+        if: inputs.sign_release
+        id: unsigned
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned-exe
+          path: dist/WorkspaceCleanup.exe
+          if-no-files-found: error
+      - name: Request SignPath signing
+        if: inputs.sign_release
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ vars.SIGNPATH_ARTIFACT_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 1800
+          output-artifact-directory: signed
+      - name: Verify signed EXE and package
+        if: inputs.sign_release
+        shell: pwsh
+        run: |
+          $signed = Get-Item -LiteralPath ./signed/WorkspaceCleanup.exe
+          $sig = Get-AuthenticodeSignature -LiteralPath $signed.FullName
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=SignPath Foundation(?:,|$)' -or -not $sig.TimeStamperCertificate) {
+            throw 'Expected a valid, timestamped SignPath Foundation signature.'
+          }
+          $unsigned = (Get-Item ./dist/WorkspaceCleanup.exe).VersionInfo
+          if ($signed.VersionInfo.ProductName -ne 'Workspace Cleanup' -or $signed.VersionInfo.ProductVersion -ne $unsigned.ProductVersion) { throw 'Signed binary metadata mismatch.' }
+          Copy-Item -LiteralPath $signed.FullName -Destination ./dist/WorkspaceCleanup.exe -Force
+          python ops/Package-Release.py
+          if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
+      - name: Upload verified signed release files
+        if: inputs.sign_release
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: signed-beta
+          path: |
+            dist/WorkspaceCleanup.exe
+            dist/WorkspaceCleanup-windows-x64.zip
+            dist/SHA256SUMS.txt
+          if-no-files-found: error

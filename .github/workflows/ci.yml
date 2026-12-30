@@ -1,0 +1,44 @@
+name: Windows x64 CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  windows-gnu:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e # v2
+        id: msys2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-binutils
+          path-type: minimal
+      - name: Pin Rust toolchain
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          rustup toolchain install 1.101.0-x86_64-pc-windows-gnu --profile minimal
+          rustup override set 1.101.0-x86_64-pc-windows-gnu
+          $toolchain = rustc --print sysroot
+          "$env:MSYS2_ROOT\mingw64\bin" >> $env:GITHUB_PATH
+          "$toolchain\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained" >> $env:GITHUB_PATH
+      - name: Build and regression tests
+        shell: pwsh
+        run: ./ops/Build-Release.ps1
+      - name: Audit resolved dependencies
+        shell: pwsh
+        run: python ops/Audit-Dependencies.py
+      - name: Verify release artifact metadata and hash
+        shell: pwsh
+        run: |
+          Get-Item ./dist/WorkspaceCleanup.exe | Select-Object Name,Length,VersionInfo
+          Get-FileHash ./dist/WorkspaceCleanup.exe -Algorithm SHA256

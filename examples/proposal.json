@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "entries": [
+    {
+      "workspace": "C:\\Work\\Example",
+      "path": "C:\\Work\\Example\\node_modules",
+      "reason": "Dependency directory; verify the project lockfile before review",
+      "kind": "directory",
+      "restoreHint": "Reinstall dependencies using the project's documented install workflow"
+    }
+  ]
+}

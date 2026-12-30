@@ -1,0 +1,1463 @@
+#![windows_subsystem = "windows"]
+mod core;
+mod recycle;
+mod storage;
+mod windows_fs;
+use core::{effective_refs, execute, import, scan, totals, Entry, ItemOutcome, OperationReport};
+use eframe::egui;
+use std::{
+    collections::BTreeMap,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver},
+        Arc,
+    },
+    thread,
+};
+enum Message {
+    Entries(Result<Vec<Entry>, String>),
+    Report(String),
+    RestoreReview(Result<recycle::RestoreReview, String>),
+    Restored(Result<(PathBuf, Option<Entry>), String>),
+    Done,
+}
+#[derive(Default)]
+struct App {
+    entries: Vec<Entry>,
+    roots: Vec<PathBuf>,
+    manifests: Vec<PathBuf>,
+    proposal_pins: BTreeMap<PathBuf, std::fs::File>,
+    pending_source: Option<(PathBuf, bool)>,
+    replace_on_load: bool,
+    filter: String,
+    git: String,
+    kind: String,
+    minimum: f64,
+    selected_only: bool,
+    details: Option<PathBuf>,
+    report_open: bool,
+    table_scroll_reset: bool,
+    review: Option<Vec<Entry>>,
+    restore_review: Option<recycle::RestoreReview>,
+    permanent: bool,
+    acknowledge: bool,
+    acknowledge_manual: bool,
+    rx: Option<Receiver<Message>>,
+    running_delete: bool,
+    operation_total: usize,
+    stop: Arc<AtomicBool>,
+    report: Vec<String>,
+    summary: Option<OperationReport>,
+    outcomes: BTreeMap<PathBuf, ItemOutcome>,
+    status: String,
+}
+fn size(n: u64) -> String {
+    if n >= 1073741824 {
+        format!("{:.2} GiB", n as f64 / 1073741824.)
+    } else if n >= 1048576 {
+        format!("{:.2} MiB", n as f64 / 1048576.)
+    } else if n >= 1024 {
+        format!("{:.1} KiB", n as f64 / 1024.)
+    } else {
+        format!("{n} B")
+    }
+}
+fn record_results(
+    entries: &mut [Entry],
+    outcomes: &mut BTreeMap<PathBuf, ItemOutcome>,
+    report: &OperationReport,
+) {
+    for entry in entries {
+        let result = report.items.get(&entry.path).or_else(|| {
+            report
+                .items
+                .iter()
+                .find(|(parent, outcome)| {
+                    **outcome == ItemOutcome::Deleted
+                        && entry.path.starts_with(parent)
+                        && std::fs::symlink_metadata(parent)
+                            .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                })
+                .map(|(_, outcome)| outcome)
+        });
+        if let Some(result) = result {
+            if matches!(result, ItemOutcome::Deleted | ItemOutcome::Retained(_)) {
+                if !std::fs::symlink_metadata(&entry.path)
+                    .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound)
+                {
+                    continue;
+                }
+                entry.error = Some("Removed from original location".into());
+            }
+            entry.selected = false;
+            outcomes.insert(entry.path.clone(), result.clone());
+        }
+    }
+}
+fn show_summary(ui: &mut egui::Ui, summary: &OperationReport, report_open: &mut bool) {
+    let (deleted, failed, skipped) = summary.counts();
+    let retained = summary
+        .items
+        .values()
+        .filter(|outcome| matches!(outcome, ItemOutcome::Retained(_)))
+        .count();
+    let green = success_color(ui);
+    let delta = match summary.net_change() {
+        Some(bytes) if bytes >= 0 => format!("{} freed", size(bytes.min(u64::MAX as i128) as u64)),
+        Some(bytes) => format!(
+            "{} less free space",
+            size((-bytes).min(u64::MAX as i128) as u64)
+        ),
+        None => "Free space unavailable".into(),
+    };
+    egui::Frame::new()
+        .fill(ui.visuals().faint_bg_color)
+        .inner_margin(10)
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            ui.horizontal_wrapped(|ui| {
+                ui.strong("Last cleanup");
+                ui.separator();
+                ui.label(
+                    egui::RichText::new(format!("{deleted} Deleted"))
+                        .strong()
+                        .color(green),
+                );
+                ui.label(
+                    egui::RichText::new(format!("{failed} Errors")).color(if failed > 0 {
+                        ui.visuals().error_fg_color
+                    } else {
+                        ui.visuals().text_color()
+                    }),
+                );
+                ui.label(format!("{retained} Retained"));
+                ui.label(format!("{skipped} Skipped"));
+                ui.separator();
+                ui.label(egui::RichText::new(delta).strong()).on_hover_text(
+                    "Actual disk free-space change measured before and after the operation.",
+                );
+                if ui.button("View report").clicked() {
+                    *report_open = true;
+                }
+            });
+        });
+}
+fn success_color(ui: &egui::Ui) -> egui::Color32 {
+    if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(108, 211, 173)
+    } else {
+        egui::Color32::from_rgb(20, 115, 77)
+    }
+}
+fn muted_color(ui: &egui::Ui) -> egui::Color32 {
+    if ui.visuals().dark_mode {
+        egui::Color32::from_rgb(167, 178, 192)
+    } else {
+        egui::Color32::from_rgb(82, 97, 116)
+    }
+}
+fn theme(ctx: &egui::Context, dark: bool) {
+    use egui::{Color32, FontId, TextStyle, Vec2};
+    let mut style = (*ctx.style()).clone();
+    style.visuals = if dark {
+        egui::Visuals::dark()
+    } else {
+        egui::Visuals::light()
+    };
+    if dark {
+        style.visuals.panel_fill = Color32::from_rgb(21, 25, 31);
+        style.visuals.window_fill = Color32::from_rgb(29, 35, 43);
+        style.visuals.faint_bg_color = Color32::from_rgb(29, 35, 43);
+        style.visuals.extreme_bg_color = Color32::from_rgb(17, 21, 26);
+        style.visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(241, 245, 249);
+        style.visuals.widgets.inactive.fg_stroke.color = Color32::from_rgb(226, 232, 240);
+        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(46, 54, 65);
+        style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(46, 54, 65);
+        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(58, 70, 85);
+        style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(58, 70, 85);
+        style.visuals.selection.bg_fill = Color32::from_rgb(42, 77, 122);
+    } else {
+        style.visuals.panel_fill = Color32::from_rgb(247, 249, 252);
+        style.visuals.window_fill = Color32::WHITE;
+        style.visuals.faint_bg_color = Color32::from_rgb(235, 240, 246);
+    }
+    style.spacing.item_spacing = Vec2::new(8., 5.);
+    style.spacing.button_padding = Vec2::new(10., 5.);
+    style.spacing.interact_size.y = 30.;
+    for (text, points) in [
+        (TextStyle::Heading, 20.),
+        (TextStyle::Body, 14.),
+        (TextStyle::Button, 13.5),
+        (TextStyle::Small, 12.),
+    ] {
+        style.text_styles.insert(text, FontId::proportional(points));
+    }
+    ctx.set_style(style);
+}
+fn install_fonts(ctx: &egui::Context) {
+    let Some(windows) = std::env::var_os("WINDIR") else {
+        return;
+    };
+    if let Ok(data) = std::fs::read(PathBuf::from(windows).join("Fonts").join("segoeui.ttf")) {
+        let mut fonts = egui::FontDefinitions::default();
+        fonts
+            .font_data
+            .insert("Windows UI".into(), egui::FontData::from_owned(data).into());
+        fonts
+            .families
+            .entry(egui::FontFamily::Proportional)
+            .or_default()
+            .insert(0, "Windows UI".into());
+        ctx.set_fonts(fonts);
+    }
+}
+fn all_selected(entries: &[Entry]) -> bool {
+    entries.iter().any(|e| e.error.is_none())
+        && entries
+            .iter()
+            .filter(|e| e.error.is_none())
+            .all(|e| e.selected)
+}
+fn toggle_all(entries: &mut [Entry]) {
+    let select = !all_selected(entries);
+    for entry in entries {
+        entry.selected = select && entry.error.is_none();
+    }
+}
+fn tail_path(path: &std::path::Path, max_chars: usize) -> String {
+    let text = path.to_string_lossy();
+    let count = text.chars().count();
+    if count <= max_chars {
+        text.into_owned()
+    } else {
+        format!(
+            "…{}",
+            text.chars()
+                .skip(count.saturating_sub(max_chars.saturating_sub(1)))
+                .collect::<String>()
+        )
+    }
+}
+impl App {
+    fn load(&mut self, path: PathBuf, json: bool) {
+        if json {
+            match storage::pin_proposal(&path) {
+                Ok(Some(file)) => {
+                    self.proposal_pins.insert(path.clone(), file);
+                }
+                Ok(None) => {}
+                Err(error) => {
+                    self.status = format!("Unable to retain proposal: {error}");
+                    return;
+                }
+            }
+        }
+        let (tx, rx) = mpsc::channel();
+        self.pending_source = Some((path.clone(), json));
+        self.replace_on_load = false;
+        self.rx = Some(rx);
+        self.status = "Analyzing workspace…".into();
+        thread::spawn(move || {
+            let _ = storage::prune_proposals();
+            let _ = tx.send(Message::Entries(if json {
+                import(&path)
+            } else {
+                scan(&path)
+            }));
+        });
+    }
+    fn begin(&mut self, entries: Vec<Entry>) {
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.report.clear();
+        self.summary = None;
+        self.stop = Arc::new(AtomicBool::new(false));
+        self.running_delete = true;
+        self.operation_total = entries.len();
+        let stop = self.stop.clone();
+        let permanent = self.permanent;
+        thread::spawn(move || {
+            execute(entries, permanent, stop, |line| {
+                let _ = tx.send(Message::Report(line));
+            });
+            let _ = tx.send(Message::Done);
+        });
+    }
+    fn poll(&mut self) {
+        let mut finished = false;
+        if let Some(rx) = &self.rx {
+            for message in rx.try_iter() {
+                match message {
+                    Message::Entries(result) => {
+                        match result {
+                            Ok(entries) => {
+                                self.table_scroll_reset = true;
+                                let previous = if self.replace_on_load {
+                                    std::mem::take(&mut self.entries)
+                                } else {
+                                    Vec::new()
+                                };
+                                if let Some((path, json)) = self.pending_source.take() {
+                                    let sources = if json {
+                                        &mut self.manifests
+                                    } else {
+                                        &mut self.roots
+                                    };
+                                    if !sources.contains(&path) {
+                                        sources.push(path);
+                                    }
+                                }
+                                for mut entry in entries {
+                                    if entry.error.is_none()
+                                        || (matches!(
+                                            self.outcomes.get(&entry.path),
+                                            Some(ItemOutcome::Deleted | ItemOutcome::Retained(_))
+                                        ) && !std::fs::symlink_metadata(&entry.path)
+                                            .is_err_and(|error| {
+                                                error.kind() == std::io::ErrorKind::NotFound
+                                            }))
+                                    {
+                                        self.outcomes.remove(&entry.path);
+                                    }
+                                    let previous_choice = previous
+                                        .iter()
+                                        .chain(self.entries.iter())
+                                        .find(|e| e.path == entry.path)
+                                        .map(|e| {
+                                            e.selected && (!e.recommended || entry.recommended)
+                                        });
+                                    entry.selected = entry.error.is_none()
+                                        && previous_choice.unwrap_or(entry.recommended);
+                                    self.entries.retain(|e| e.path != entry.path);
+                                    self.entries.push(entry);
+                                }
+                                self.status = format!("{} items available", self.entries.len());
+                                if self.summary.is_none() {
+                                    if let Some(lines) = core::matching_report(&self.entries) {
+                                        let summary = OperationReport::parse(&lines);
+                                        record_results(
+                                            &mut self.entries,
+                                            &mut self.outcomes,
+                                            &summary,
+                                        );
+                                        self.report = lines;
+                                        self.summary = Some(summary);
+                                        self.status = "Last completed operation restored".into();
+                                    }
+                                } else if let Some(summary) = &self.summary {
+                                    record_results(&mut self.entries, &mut self.outcomes, summary);
+                                }
+                                if self.replace_on_load {
+                                    self.entries.retain(|entry| {
+                                        !matches!(
+                                            self.outcomes.get(&entry.path),
+                                            Some(ItemOutcome::Deleted | ItemOutcome::Retained(_))
+                                        ) || !std::fs::symlink_metadata(&entry.path).is_err_and(
+                                            |error| error.kind() == std::io::ErrorKind::NotFound,
+                                        )
+                                    });
+                                    self.status = format!("{} items available", self.entries.len());
+                                }
+                            }
+                            Err(error) => {
+                                if let Some((path, true)) = self.pending_source.take() {
+                                    if !self.manifests.contains(&path) {
+                                        self.proposal_pins.remove(&path);
+                                    }
+                                }
+                                self.status = error;
+                            }
+                        }
+                        finished = true;
+                    }
+                    Message::Report(line) => self.report.push(line),
+                    Message::RestoreReview(result) => {
+                        match result {
+                            Ok(review) => {
+                                self.status = "Recovery review ready".into();
+                                self.restore_review = Some(review);
+                            }
+                            Err(error) => self.status = error,
+                        }
+                        finished = true;
+                    }
+                    Message::Restored(result) => {
+                        self.status = match result {
+                            Ok((path, updated)) => {
+                                self.outcomes.remove(&path);
+                                if let Some(updated) = updated {
+                                    if let Some(entry) =
+                                        self.entries.iter_mut().find(|entry| entry.path == path)
+                                    {
+                                        *entry = updated;
+                                    }
+                                }
+                                format!("Restored: {}", path.display())
+                            }
+                            Err(error) => format!("Restore incomplete: {error}"),
+                        };
+                        finished = true;
+                    }
+                    Message::Done => {
+                        self.running_delete = false;
+                        self.status = match storage::save_report(&self.report) {
+                            Ok(()) => "Operation complete. Report saved locally.".into(),
+                            Err(e) => format!("Operation complete. Could not save report: {e}"),
+                        };
+                        let summary = OperationReport::parse(&self.report);
+                        record_results(&mut self.entries, &mut self.outcomes, &summary);
+                        self.summary = Some(summary);
+                        for e in &mut self.entries {
+                            e.selected = false;
+                        }
+                        finished = true;
+                    }
+                }
+            }
+        }
+        if finished {
+            self.rx = None;
+        }
+    }
+}
+fn entry_kind(entry: &Entry) -> &'static str {
+    match entry.stamp.as_ref() {
+        Some(stamp) if stamp.directory => "Folder",
+        Some(_) => "File",
+        None => "Unknown",
+    }
+}
+fn entry_status(entry: &Entry, outcome: Option<&ItemOutcome>) -> (String, String) {
+    match outcome {
+        Some(ItemOutcome::Deleted) => (
+            "Deleted".into(),
+            "Confirmed success in operation report".into(),
+        ),
+        Some(ItemOutcome::Retained(path)) => ("Retained".into(), path.display().to_string()),
+        Some(ItemOutcome::Failed(reason)) => ("Error".into(), reason.clone()),
+        Some(ItemOutcome::Skipped(reason)) => ("Skipped".into(), reason.clone()),
+        None => match &entry.error {
+            Some(reason) => ("Blocked".into(), reason.clone()),
+            None => (entry.git.clone(), entry.git.clone()),
+        },
+    }
+}
+fn status_color(ui: &egui::Ui, label: &str) -> egui::Color32 {
+    match label {
+        "Deleted" | "Retained" | "Ignored" => success_color(ui),
+        "Blocked" | "Error" => ui.visuals().error_fg_color,
+        "Skipped" => {
+            if ui.visuals().dark_mode {
+                egui::Color32::from_rgb(244, 192, 113)
+            } else {
+                egui::Color32::from_rgb(150, 94, 15)
+            }
+        }
+        _ => muted_color(ui),
+    }
+}
+fn table_cell(ui: &mut egui::Ui, width: f32, height: f32, contents: impl FnOnce(&mut egui::Ui)) {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        egui::Layout::top_down(egui::Align::Min),
+        |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 2.;
+            contents(ui);
+        },
+    );
+}
+fn primary_button(label: &str, enabled: bool) -> egui::Button<'_> {
+    let text = egui::RichText::new(label).strong();
+    let text = if enabled {
+        text.color(egui::Color32::WHITE)
+    } else {
+        text
+    };
+    let mut button = egui::Button::new(text).min_size(egui::vec2(130., 34.));
+    if enabled {
+        button = button.fill(egui::Color32::from_rgb(42, 104, 187));
+    }
+    button
+}
+impl App {
+    fn prepare_restore(&mut self, path: PathBuf) {
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.status = "Reviewing recovery contents…".into();
+        thread::spawn(move || {
+            let _ = tx.send(Message::RestoreReview(recycle::review_restore(&path)));
+        });
+    }
+
+    fn begin_restore(&mut self, review: recycle::RestoreReview) {
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.status = "Restoring reviewed contents…".into();
+        let entry = self
+            .entries
+            .iter()
+            .find(|entry| entry.path == review.destination)
+            .cloned();
+        thread::spawn(move || {
+            let result = recycle::restore_reviewed(&review).map(|path| {
+                let updated =
+                    entry.map(|entry| core::inspect(&entry.workspace, &path, entry.reason));
+                (path, updated)
+            });
+            let _ = tx.send(Message::Restored(result));
+        });
+    }
+
+    fn rescan(&mut self) {
+        let roots = self.roots.clone();
+        let manifests = self.manifests.clone();
+        let (tx, rx) = mpsc::channel();
+        self.rx = Some(rx);
+        self.status = "Rescanning…".into();
+        self.replace_on_load = true;
+        thread::spawn(move || {
+            let _ = storage::prune_proposals();
+            let result = roots
+                .iter()
+                .map(|p| scan(p))
+                .chain(manifests.iter().map(|p| import(p)))
+                .collect::<Result<Vec<_>, _>>()
+                .map(|v| v.into_iter().flatten().collect());
+            let _ = tx.send(Message::Entries(result));
+        });
+    }
+    fn source_label(&self) -> String {
+        if self.manifests.len() + self.roots.len() == 1 {
+            if let Some(path) = self.manifests.first() {
+                return format!(
+                    "Proposal · {}",
+                    path.file_name().unwrap_or_default().to_string_lossy()
+                );
+            }
+            if let Some(path) = self.roots.first() {
+                return path.display().to_string();
+            }
+        }
+        let count = self.manifests.len() + self.roots.len();
+        if count == 0 {
+            "No workspace loaded".into()
+        } else {
+            format!("{count} loaded sources")
+        }
+    }
+    fn show_toolbar(&mut self, ctx: &egui::Context, idle: bool) {
+        egui::TopBottomPanel::top("toolbar")
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(10))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    let source = self.source_label();
+                    ui.vertical(|ui| {
+                        ui.set_width((ui.available_width() * 0.25).clamp(170., 280.));
+                        ui.heading("Workspace Cleanup");
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(&source).small().color(muted_color(ui)),
+                            )
+                            .truncate(),
+                        )
+                        .on_hover_text(&source);
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui
+                            .button(if ctx.style().visuals.dark_mode {
+                                "Light theme"
+                            } else {
+                                "Dark theme"
+                            })
+                            .clicked()
+                        {
+                            theme(ctx, !ctx.style().visuals.dark_mode);
+                        }
+                        if ui
+                            .add_enabled(
+                                idle && (!self.roots.is_empty() || !self.manifests.is_empty()),
+                                egui::Button::new("Rescan"),
+                            )
+                            .clicked()
+                        {
+                            self.rescan();
+                        }
+                        if ui
+                            .add_enabled(idle, egui::Button::new("Import JSON"))
+                            .clicked()
+                        {
+                            if let Some(path) = rfd::FileDialog::new()
+                                .add_filter("Proposal", &["json"])
+                                .pick_file()
+                            {
+                                self.load(path, true);
+                            }
+                        }
+                        if ui
+                            .add_enabled(idle, egui::Button::new("Local caches"))
+                            .on_hover_text(
+                                "Scan supported developer caches in your LocalAppData folder",
+                            )
+                            .clicked()
+                        {
+                            match core::local_app_data() {
+                                Ok(path) => self.load(path, false),
+                                Err(error) => self.status = error,
+                            }
+                        }
+                        if ui
+                            .add_enabled(idle, egui::Button::new("Restore file"))
+                            .clicked()
+                        {
+                            if let Some(path) = rfd::FileDialog::new().pick_file() {
+                                self.prepare_restore(path);
+                            }
+                        }
+                        if ui
+                            .add_enabled(idle, egui::Button::new("Restore folder"))
+                            .clicked()
+                        {
+                            if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                                self.prepare_restore(path);
+                            }
+                        }
+                        if ui
+                            .add_enabled(idle, egui::Button::new("Choose workspace"))
+                            .clicked()
+                        {
+                            if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                                self.load(path, false);
+                            }
+                        }
+                    });
+                });
+                ui.separator();
+                ui.horizontal_wrapped(|ui| {
+                    let filters = usize::from(!self.kind.is_empty())
+                        + usize::from(!self.git.is_empty())
+                        + usize::from(self.minimum > 0.);
+                    let eligible = self.entries.iter().filter(|e| e.error.is_none()).count();
+                    let label = if all_selected(&self.entries) {
+                        "Unselect All"
+                    } else {
+                        "Select All"
+                    };
+                    if ui
+                        .add_enabled(idle && eligible > 0, egui::Button::new(label))
+                        .on_hover_text("Applies to all eligible items, including filtered rows")
+                        .clicked()
+                    {
+                        toggle_all(&mut self.entries);
+                        if self.selected_only {
+                            self.table_scroll_reset = true;
+                        }
+                    }
+                    if ui
+                        .add(
+                            egui::TextEdit::singleline(&mut self.filter)
+                                .hint_text("Search filename or path…")
+                                .desired_width(215.),
+                        )
+                        .changed()
+                    {
+                        self.table_scroll_reset = true;
+                    }
+                    let old_filters = (self.kind.clone(), self.git.clone(), self.minimum);
+                    ui.menu_button(
+                        if filters == 0 {
+                            "Filters".into()
+                        } else {
+                            format!("Filters ({filters})")
+                        },
+                        |ui| {
+                            ui.label("File type");
+                            egui::ComboBox::from_id_salt("kind")
+                                .selected_text(if self.kind.is_empty() {
+                                    "All types"
+                                } else {
+                                    &self.kind
+                                })
+                                .show_ui(ui, |ui| {
+                                    for k in ["", "File", "Folder", "Unknown"] {
+                                        ui.selectable_value(
+                                            &mut self.kind,
+                                            k.into(),
+                                            if k.is_empty() { "All types" } else { k },
+                                        );
+                                    }
+                                });
+                            ui.label("Git status");
+                            egui::ComboBox::from_id_salt("git")
+                                .selected_text(if self.git.is_empty() {
+                                    "All Git states"
+                                } else {
+                                    &self.git
+                                })
+                                .show_ui(ui, |ui| {
+                                    for k in [
+                                        "",
+                                        "Tracked",
+                                        "Ignored",
+                                        "Untracked",
+                                        "Outside Git",
+                                        "Unknown",
+                                    ] {
+                                        ui.selectable_value(
+                                            &mut self.git,
+                                            k.into(),
+                                            if k.is_empty() { "All Git states" } else { k },
+                                        );
+                                    }
+                                });
+                            ui.label("Minimum size (MiB)");
+                            ui.add(egui::DragValue::new(&mut self.minimum).range(0.0..=1000000.));
+                            if ui.button("Reset filters").clicked() {
+                                self.kind.clear();
+                                self.git.clear();
+                                self.minimum = 0.;
+                                self.selected_only = false;
+                                ui.close_menu();
+                            }
+                        },
+                    );
+                    if ui
+                        .checkbox(&mut self.selected_only, "Selected only")
+                        .changed()
+                        || old_filters != (self.kind.clone(), self.git.clone(), self.minimum)
+                    {
+                        self.table_scroll_reset = true;
+                    }
+                    ui.separator();
+                    ui.label(
+                        egui::RichText::new(&self.status)
+                            .small()
+                            .color(muted_color(ui)),
+                    );
+                });
+            });
+    }
+    fn show_footer(&mut self, ctx: &egui::Context, idle: bool) {
+        egui::TopBottomPanel::bottom("footer")
+            .frame(
+                egui::Frame::central_panel(&ctx.style())
+                    .fill(ctx.style().visuals.faint_bg_color)
+                    .inner_margin(10),
+            )
+            .show(ctx, |ui| {
+                if self.running_delete {
+                    ui.horizontal(|ui| {
+                        if ui.button("Stop before next item").clicked() {
+                            self.stop.store(true, Ordering::Relaxed);
+                        }
+                        let n = self
+                            .report
+                            .iter()
+                            .filter(|line| line.contains(" | "))
+                            .count();
+                        ui.add(
+                            egui::ProgressBar::new(n as f32 / self.operation_total.max(1) as f32)
+                                .text(format!("{n}/{} items", self.operation_total)),
+                        );
+                    });
+                    return;
+                }
+                let selected = effective_refs(&self.entries);
+                let count = selected.len();
+                let by_drive = totals(selected.iter().copied());
+                let total = by_drive.values().sum::<u64>();
+                let mut review = false;
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(format!("{count} selected · {}", size(total)))
+                                .strong()
+                                .size(17.),
+                        );
+                        let detail = if by_drive.is_empty() {
+                            "Estimated logical size".into()
+                        } else {
+                            format!(
+                                "Estimated · {}",
+                                by_drive
+                                    .iter()
+                                    .map(|(d, n)| format!("{d} {}", size(*n)))
+                                    .collect::<Vec<_>>()
+                                    .join("  ")
+                            )
+                        };
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(detail).small().color(muted_color(ui)),
+                            )
+                            .truncate(),
+                        );
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        review = ui
+                            .add_enabled(
+                                idle && count > 0,
+                                primary_button("Review selected", idle && count > 0),
+                            )
+                            .clicked();
+                        ui.separator();
+                        ui.add_enabled_ui(idle, |ui| {
+                            ui.radio_value(&mut self.permanent, true, "Permanent")
+                                .on_hover_text(
+                                    "Permanently delete after a separate acknowledgement.",
+                                );
+                            ui.radio_value(&mut self.permanent, false, "Recoverable")
+                                .on_hover_text(
+                                    "Retain reviewed files and folders in a protected sibling recovery folder; disk space is unchanged.",
+                                );
+                        });
+                    });
+                });
+                if review {
+                    self.review = Some(selected.into_iter().cloned().collect());
+                    self.acknowledge = false;
+                    self.acknowledge_manual = false;
+                }
+            });
+    }
+    fn show_table(&mut self, ui: &mut egui::Ui, idle: bool) {
+        let filter = self.filter.to_lowercase();
+        let visible: Vec<usize> = self
+            .entries
+            .iter()
+            .enumerate()
+            .filter_map(|(index, e)| {
+                let matches = (!self.selected_only || e.selected)
+                    && (filter.is_empty()
+                        || e.path.to_string_lossy().to_lowercase().contains(&filter))
+                    && (self.git.is_empty() || e.git == self.git)
+                    && (self.kind.is_empty() || entry_kind(e) == self.kind)
+                    && e.stamp.as_ref().map_or(0, |s| s.bytes) as f64 / 1048576. >= self.minimum;
+                matches.then_some(index)
+            })
+            .collect();
+        if visible.is_empty() {
+            ui.vertical_centered(|ui| {
+                ui.add_space((ui.available_height() * 0.17).min(50.));
+                ui.heading(if self.entries.is_empty() {
+                    "No items to review"
+                } else {
+                    "No matching items"
+                });
+                ui.label(
+                    egui::RichText::new(if self.entries.is_empty() {
+                        if self.roots.is_empty() && self.manifests.is_empty() {
+                            "Choose a workspace or import a proposal."
+                        } else {
+                            "No remaining items in the current list."
+                        }
+                    } else {
+                        "Clear the search or adjust filters."
+                    })
+                    .color(muted_color(ui)),
+                );
+            });
+            return;
+        }
+        let width = ui.available_width() - 12.;
+        let reason = (width * 0.20).clamp(135., 230.);
+        let columns = [26., (width - reason - 290.).max(220.), 92., reason, 120.];
+        let labels = ["", "File / folder", "Size / type", "Reason", "Status"];
+        egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .inner_margin(egui::Margin::symmetric(6, 3))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
+                    for (w, label) in columns.into_iter().zip(labels) {
+                        table_cell(ui, w, 19., |ui| {
+                            ui.label(
+                                egui::RichText::new(label)
+                                    .small()
+                                    .strong()
+                                    .color(muted_color(ui)),
+                            );
+                        });
+                    }
+                });
+            });
+        ui.spacing_mut().item_spacing.y = 0.;
+        let mut scroll = egui::ScrollArea::vertical()
+            .id_salt("files")
+            .auto_shrink([false, false]);
+        if self.table_scroll_reset {
+            scroll = scroll.vertical_scroll_offset(0.);
+            self.table_scroll_reset = false;
+        }
+        scroll.show_rows(ui, 46., visible.len(), |ui, range| {
+            for offset in range {
+                let index = visible[offset];
+                let outcome = self.outcomes.get(&self.entries[index].path);
+                let e = &mut self.entries[index];
+                let (label, detail) = entry_status(e, outcome);
+                let path = e.path.display().to_string();
+                let name = e
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned();
+                let folder = tail_path(
+                    e.path.parent().unwrap_or(&e.path),
+                    (columns[1] / 6.7) as usize,
+                );
+                let fill = if offset % 2 == 0 {
+                    ui.visuals().faint_bg_color
+                } else {
+                    ui.visuals().panel_fill
+                };
+                let rect = egui::Rect::from_min_size(
+                    ui.cursor().min,
+                    egui::vec2(ui.available_width(), 46.),
+                );
+                ui.painter().rect_filled(rect, 0., fill);
+                ui.push_id(index, |ui| {
+                    ui.allocate_ui_with_layout(
+                        egui::vec2(ui.available_width(), 46.),
+                        egui::Layout::left_to_right(egui::Align::Center),
+                        |ui| {
+                            ui.set_min_height(46.);
+                            ui.add_enabled_ui(idle && e.error.is_none(), |ui| {
+                                ui.add_sized(
+                                    [columns[0], 24.],
+                                    egui::Checkbox::without_text(&mut e.selected),
+                                )
+                                .widget_info(|| {
+                                    egui::WidgetInfo::selected(
+                                        egui::WidgetType::Checkbox,
+                                        idle && e.error.is_none(),
+                                        e.selected,
+                                        format!("Select {name}"),
+                                    )
+                                });
+                            });
+                            table_cell(ui, columns[1], 36., |ui| {
+                                let response = ui
+                                    .add(
+                                        egui::Label::new(egui::RichText::new(&name).strong())
+                                            .truncate()
+                                            .sense(egui::Sense::click()),
+                                    )
+                                    .on_hover_text(&path);
+                                if response.clicked() {
+                                    self.details = Some(e.path.clone());
+                                }
+                                response.context_menu(|ui| {
+                                    if ui.button("Copy full path").clicked() {
+                                        ui.ctx().copy_text(path.clone());
+                                        ui.close_menu();
+                                    }
+                                    if ui.button("Details").clicked() {
+                                        self.details = Some(e.path.clone());
+                                        ui.close_menu();
+                                    }
+                                });
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(folder).small().color(muted_color(ui)),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&path);
+                            });
+                            table_cell(ui, columns[2], 36., |ui| {
+                                ui.strong(
+                                    e.stamp
+                                        .as_ref()
+                                        .map(|s| size(s.bytes))
+                                        .unwrap_or_else(|| "—".into()),
+                                );
+                                ui.label(
+                                    egui::RichText::new(entry_kind(e))
+                                        .small()
+                                        .color(muted_color(ui)),
+                                );
+                            });
+                            table_cell(ui, columns[3], 36., |ui| {
+                                let (category, reason) =
+                                    e.reason.split_once(" | ").unwrap_or(("", &e.reason));
+                                if ui
+                                    .add(
+                                        egui::Label::new(reason)
+                                            .truncate()
+                                            .sense(egui::Sense::click()),
+                                    )
+                                    .on_hover_text(&e.reason)
+                                    .clicked()
+                                {
+                                    self.details = Some(e.path.clone());
+                                }
+                                if e.error.is_none() {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(if e.recommended {
+                                                "Recognized project cache"
+                                            } else {
+                                                "Manual review required"
+                                            })
+                                            .small()
+                                            .color(
+                                                if e.recommended {
+                                                    success_color(ui)
+                                                } else {
+                                                    muted_color(ui)
+                                                },
+                                            ),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&e.reason);
+                                } else if !category.is_empty() {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(category)
+                                                .small()
+                                                .color(muted_color(ui)),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&e.reason);
+                                }
+                            });
+                            table_cell(ui, columns[4], 36., |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&label)
+                                            .strong()
+                                            .color(status_color(ui, &label)),
+                                    )
+                                    .truncate(),
+                                )
+                                .on_hover_text(&detail);
+                                if label != detail {
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&detail)
+                                                .small()
+                                                .color(muted_color(ui)),
+                                        )
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&detail);
+                                }
+                            });
+                        },
+                    );
+                });
+            }
+        });
+    }
+    fn show_details(&mut self, ctx: &egui::Context) {
+        let Some(path) = self.details.clone() else {
+            return;
+        };
+        let Some(entry) = self.entries.iter().find(|e| e.path == path) else {
+            self.details = None;
+            return;
+        };
+        let (status, detail) = entry_status(entry, self.outcomes.get(&path));
+        let mut open = true;
+        egui::Window::new("Item details")
+            .open(&mut open)
+            .default_width(510.)
+            .show(ctx, |ui| {
+                ui.heading(entry.path.file_name().unwrap_or_default().to_string_lossy());
+                ui.label(
+                    egui::RichText::new(&status)
+                        .strong()
+                        .color(status_color(ui, &status)),
+                );
+                ui.label(detail);
+                ui.separator();
+                ui.strong("Full path");
+                ui.label(entry.path.display().to_string());
+                if ui.button("Copy full path").clicked() {
+                    ctx.copy_text(entry.path.display().to_string());
+                }
+                ui.strong("Reason");
+                ui.label(&entry.reason);
+                ui.label(format!(
+                    "{} · {}",
+                    entry_kind(entry),
+                    entry
+                        .stamp
+                        .as_ref()
+                        .map(|s| size(s.bytes))
+                        .unwrap_or_else(|| "Size unavailable".into())
+                ));
+            });
+        if !open {
+            self.details = None;
+        }
+    }
+    fn show_review(&mut self, ctx: &egui::Context) {
+        let Some(entries) = self.review.as_ref() else {
+            return;
+        };
+        let mut cancel = false;
+        let mut confirm = false;
+        let manual = entries.iter().filter(|entry| !entry.recommended).count();
+        egui::Window::new("Review deletion")
+            .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+            .collapsible(false)
+            .resizable(true)
+            .default_width(620.)
+            .show(ctx, |ui| {
+                let total = totals(entries).values().sum::<u64>();
+                ui.heading(format!("{} items · {}", entries.len(), size(total)));
+                ui.label(if self.permanent {
+                    "Permanent deletion"
+                } else {
+                    "Retain files and folders in recovery storage"
+                });
+                ui.small(
+                    "Estimated logical size. Actual free space is measured after the operation.",
+                );
+                ui.separator();
+                egui::ScrollArea::vertical()
+                    .max_height((ctx.screen_rect().height() * 0.42).max(100.))
+                    .show(ui, |ui| {
+                        for e in entries {
+                            ui.label(format!(
+                                "{}  {}",
+                                if e.recommended {
+                                    "[Recognized cache]"
+                                } else {
+                                    "[Manual review]"
+                                },
+                                e.path.display()
+                            ));
+                        }
+                    });
+                if self.permanent {
+                    ui.checkbox(
+                        &mut self.acknowledge,
+                        "I understand these items will be permanently deleted.",
+                    );
+                }
+                if manual > 0 {
+                    ui.checkbox(
+                        &mut self.acknowledge_manual,
+                        format!("I have reviewed all {manual} manually selected items."),
+                    );
+                }
+                ui.separator();
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let enabled = (!self.permanent || self.acknowledge)
+                        && (manual == 0 || self.acknowledge_manual);
+                    let mut action = primary_button("Confirm Delete", enabled);
+                    if self.permanent && enabled {
+                        action = action.fill(egui::Color32::from_rgb(171, 55, 51));
+                    }
+                    confirm = ui.add_enabled(enabled, action).clicked();
+                    cancel = ui.button("Cancel").clicked();
+                });
+            });
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || cancel {
+            self.review = None;
+        } else if confirm {
+            let entries = self.review.take().unwrap();
+            self.begin(entries);
+        }
+    }
+}
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.poll();
+        let idle = self.rx.is_none() && self.review.is_none() && self.restore_review.is_none();
+        if self.rx.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        self.show_toolbar(ctx, idle);
+        self.show_footer(ctx, idle);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(10))
+            .show(ctx, |ui| {
+                if let Some(summary) = &self.summary {
+                    show_summary(ui, summary, &mut self.report_open);
+                    ui.add_space(7.);
+                }
+                self.show_table(ui, idle);
+            });
+        if self.report_open {
+            let mut restore = None;
+            let mut open = self.report_open;
+            egui::Window::new("Last operation report")
+                .open(&mut open)
+                .default_width(700.)
+                .show(ctx, |ui| {
+                    if ui.button("Copy report").clicked() {
+                        ctx.copy_text(self.report.join("\n"));
+                    }
+                    egui::ScrollArea::vertical()
+                        .max_height(360.)
+                        .show(ui, |ui| {
+                            for line in &self.report {
+                                ui.label(line);
+                                let recovery = line.rsplit_once(" | ").and_then(|(status, _)| {
+                                    status.strip_prefix("Retained: ").or_else(|| {
+                                        status
+                                            .rsplit_once("; recovery location: ")
+                                            .map(|(_, path)| path)
+                                    })
+                                });
+                                if let Some(path) = recovery {
+                                    let path = PathBuf::from(path);
+                                    if ui
+                                        .add_enabled(
+                                            idle && path.exists(),
+                                            egui::Button::new("Restore retained item"),
+                                        )
+                                        .clicked()
+                                    {
+                                        restore = Some(path);
+                                    }
+                                }
+                            }
+                        });
+                });
+            self.report_open = open;
+            if let Some(path) = restore {
+                self.report_open = false;
+                self.prepare_restore(path);
+            }
+        }
+        self.show_details(ctx);
+        self.show_review(ctx);
+        if let Some(review) = &self.restore_review {
+            let mut confirm = false;
+            let mut cancel = false;
+            egui::Window::new("Review restore")
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+                .collapsible(false)
+                .show(ctx, |ui| {
+                    ui.label(format!("Retained item: {}", review.source.display()));
+                    ui.label(format!("{} reviewed objects", review.nodes.len()));
+                    ui.label(format!("Restore to: {}", review.destination.display()));
+                    ui.label("Existing files will never be overwritten.");
+                    if !review.existing.is_empty() { ui.label(format!("Merge into {} existing reviewed folders; existing files stay untouched.", review.existing.len())); }
+                    egui::ScrollArea::vertical().max_height(220.).show_rows(ui, 20., review.nodes.len(), |ui, range| {
+                        for index in range {
+                            ui.label(review.nodes[index].path.display().to_string());
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        confirm = ui.button("Confirm restore").clicked();
+                        cancel = ui.button("Cancel").clicked();
+                    });
+                });
+            if confirm {
+                if let Some(review) = self.restore_review.take() {
+                    self.begin_restore(review);
+                }
+            } else if cancel {
+                self.restore_review = None;
+            }
+        }
+    }
+}
+fn main() -> eframe::Result {
+    let proposal = std::env::args_os().nth(1).map(PathBuf::from);
+    eframe::run_native(
+        "Workspace Cleanup",
+        eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default()
+                .with_inner_size([1190., 630.])
+                .with_min_inner_size([820., 480.]),
+            ..Default::default()
+        },
+        Box::new(move |cc| {
+            install_fonts(&cc.egui_ctx);
+            theme(&cc.egui_ctx, true);
+            let mut app = App::default();
+            if let Some(path) = proposal {
+                if path
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+                {
+                    app.load(path, true);
+                } else {
+                    app.status = "Choose a version-1 JSON proposal.".into();
+                }
+            } else {
+                let _ = storage::prune_proposals();
+            }
+            Ok(Box::new(app))
+        }),
+    )
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    fn entry(name: &str, blocked: bool) -> Entry {
+        Entry {
+            workspace: PathBuf::from("D:\\fixture"),
+            path: PathBuf::from(format!("D:\\fixture\\{name}")),
+            reason: String::new(),
+            git: "Unknown".into(),
+            stamp: None,
+            error: blocked.then(|| "Protected".into()),
+            recommended: !blocked,
+            selected: false,
+        }
+    }
+    fn load(app: &mut App, entries: Vec<Entry>) {
+        let (tx, rx) = mpsc::channel();
+        app.rx = Some(rx);
+        tx.send(Message::Entries(Ok(entries))).unwrap();
+        app.poll();
+    }
+    #[test]
+    fn default_and_bulk_selection_preserve_protection() {
+        let mut app = App::default();
+        load(
+            &mut app,
+            vec![
+                entry("a", false),
+                entry("b", false),
+                entry("protected", true),
+            ],
+        );
+        assert!(all_selected(&app.entries));
+        assert!(!app.entries[2].selected);
+        toggle_all(&mut app.entries);
+        assert!(app.entries.iter().all(|e| !e.selected));
+        toggle_all(&mut app.entries);
+        assert!(all_selected(&app.entries));
+        assert!(!app.entries[2].selected);
+        app.entries[0].selected = false;
+        app.replace_on_load = true;
+        load(
+            &mut app,
+            vec![
+                entry("a", false),
+                entry("b", false),
+                entry("new", false),
+                entry("protected", true),
+            ],
+        );
+        assert!(
+            !app.entries[0].selected
+                && app.entries[1].selected
+                && app.entries[2].selected
+                && !app.entries[3].selected
+        );
+    }
+    #[test]
+    fn manual_data_is_never_preselected() {
+        let mut app = App::default();
+        let mut manual = entry("user-document", false);
+        manual.recommended = false;
+        manual.reason = "Trusted cache according to proposal".into();
+        load(
+            &mut app,
+            vec![
+                entry("verified-cache", false),
+                manual.clone(),
+                entry("protected", true),
+            ],
+        );
+        assert!(app.entries[0].selected);
+        assert!(!app.entries[1].selected && !app.entries[2].selected);
+        toggle_all(&mut app.entries);
+        assert!(app.entries[1].selected && !app.entries[2].selected);
+        app.replace_on_load = true;
+        load(&mut app, vec![entry("verified-cache", false), manual]);
+        assert!(app.entries[1].selected);
+        let mut no_longer_verified = entry("verified-cache", false);
+        no_longer_verified.recommended = false;
+        app.replace_on_load = true;
+        load(&mut app, vec![no_longer_verified]);
+        assert!(!app.entries[0].selected);
+    }
+    #[test]
+    fn path_suffix_keeps_filename_and_unicode() {
+        assert_eq!(
+            tail_path(std::path::Path::new("D:\\long-path\\tiếng Việt"), 11),
+            "…tiếng Việt"
+        );
+    }
+    #[test]
+    fn report_counts_real_delta_and_preserves_missing_evidence() {
+        let lines = [
+            "D: free before: Some(100)",
+            "C: free before: Some(200)",
+            "Success | D:\\fixture\\gone",
+            "Access is denied | D:\\fixture\\failed",
+            "Skipped: stopped | C:\\fixture\\skipped",
+            "D: free after: Some(150)",
+            "C: free after: Some(190)",
+        ]
+        .map(str::to_owned);
+        let report = OperationReport::parse(&lines);
+        assert_eq!(report.counts(), (1, 1, 1));
+        assert_eq!(report.net_change(), Some(40));
+        let mut missing = entry("gone", false);
+        missing.path = std::env::current_dir()
+            .unwrap()
+            .join("nonexistent-summary-test-file");
+        let mut existing = entry("present", false);
+        existing.path = std::env::current_dir().unwrap();
+        let summary = OperationReport {
+            items: [
+                (missing.path.clone(), ItemOutcome::Deleted),
+                (existing.path.clone(), ItemOutcome::Deleted),
+            ]
+            .into(),
+            ..Default::default()
+        };
+        let mut entries = vec![missing, existing];
+        let mut results = BTreeMap::new();
+        record_results(&mut entries, &mut results, &summary);
+        assert_eq!(results.get(&entries[0].path), Some(&ItemOutcome::Deleted));
+        assert!(!results.contains_key(&entries[1].path));
+        assert!(entries[0].error.is_some());
+        assert_eq!(summary.net_change(), None);
+    }
+    #[test]
+    fn rescan_hides_confirmed_deleted_rows_but_keeps_report() {
+        let root = std::env::current_dir().unwrap();
+        let mut deleted = entry("deleted", true);
+        deleted.path = root.join("rescan-confirmed-missing-test");
+        let mut unknown = entry("unknown", true);
+        unknown.path = root.join("rescan-unconfirmed-missing-test");
+        let mut recreated = entry("recreated", false);
+        recreated.path = root;
+        let mut app = App::default();
+        app.entries = vec![deleted.clone(), unknown.clone(), recreated.clone()];
+        app.outcomes
+            .insert(deleted.path.clone(), ItemOutcome::Deleted);
+        app.outcomes
+            .insert(recreated.path.clone(), ItemOutcome::Deleted);
+        app.report = vec!["Previous report".into()];
+        app.summary = Some(OperationReport {
+            items: [
+                (deleted.path.clone(), ItemOutcome::Deleted),
+                (recreated.path.clone(), ItemOutcome::Deleted),
+            ]
+            .into(),
+            before: [("D:".into(), Some(100))].into(),
+            after: [("D:".into(), Some(200))].into(),
+        });
+        app.replace_on_load = true;
+        load(
+            &mut app,
+            vec![deleted.clone(), unknown.clone(), recreated.clone()],
+        );
+        assert!(app.entries.iter().all(|e| e.path != deleted.path));
+        assert!(app.entries.iter().any(|e| e.path == unknown.path));
+        assert!(app.entries.iter().any(|e| e.path == recreated.path));
+        assert!(!app.outcomes.contains_key(&recreated.path));
+        assert_eq!(app.report, ["Previous report"]);
+        assert_eq!(app.summary.as_ref().unwrap().counts(), (2, 0, 0));
+        assert_eq!(app.summary.as_ref().unwrap().net_change(), Some(100));
+        load(&mut app, vec![deleted, unknown, recreated]);
+        assert_eq!(app.entries.len(), 2);
+    }
+}

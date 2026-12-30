@@ -1,0 +1,8 @@
+/target/
+/dist/
+/WorkspaceCleanup.exe
+/HANDOFF.md
+/PRODUCT_REVIEW.md
+*.log
+workspace-cleanup-test-*/
+.workspacecleanup-recovery-*/

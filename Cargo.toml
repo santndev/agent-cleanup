@@ -1,0 +1,18 @@
+[package]
+name = "workspace-cleanup"
+version = "0.2.0-beta.1"
+edition = "2021"
+license = "MIT"
+description = "Review-first Windows workspace cleanup with recoverable NTFS file operations"
+repository = "https://github.com/santndev/workspace-cleanup"
+
+[dependencies]
+eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
+rfd = { version = "0.15", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+windows-sys = { version = "0.59", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.release]
+strip = true
+opt-level = "s"

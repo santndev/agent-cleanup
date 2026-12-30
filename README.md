@@ -1,0 +1,124 @@
+# Workspace Cleanup
+
+A free, open-source, portable Windows tool for reviewing and reclaiming
+workspace space. Built with Rust and egui.
+
+**Public beta:** [download the latest beta](https://github.com/santndev/workspace-cleanup/releases).
+
+## Get started
+
+1. Download **WorkspaceCleanup-windows-x64.zip** from Releases, extract it and verify the SHA-256 checksum.
+2. Open WorkspaceCleanup.exe, then **Choose workspace**, **Local caches**, or **Import JSON**.
+3. Review the candidates and toggle individual items or Select All / Unselect All. Only verified regenerable caches start selected.
+4. Choose **Recoverable** or **Permanent**, review the exact scope and confirm inside the app.
+
+The application is portable and runs with the current Windows account. It
+requires no AI assistant, account, background service, or installation.
+The beta executable includes Windows version metadata and is unsigned.
+Verify the release repository and checksum if Windows shows a reputation
+warning.
+
+## What it checks
+
+- Project-aware discovery for Node.js with a lockfile, Rust Cargo, Maven,
+  Gradle and Python bytecode/pytest/mypy caches. Evidence is checked alongside
+  Git status; ambiguous or manual items require explicit acknowledgment.
+- Nested candidate discovery is limited to eight levels and 4,096 directory
+  probes. Selected trees are independently verified in full before operations.
+  The scan never follows symbolic links, junctions or protected directories.
+  A 10,000-file generated fixture on the release-validation Windows 11 machine
+  took about 1.55 seconds for the scan and the test process peaked at 16.2 MiB.
+  Actual performance depends on disk, path depth and Git repositories.
+- Supported LocalAppData developer caches are the exact Go, npm, pip and Node
+  compile-cache directories.
+- Git tracked files, protected roots, hard links, reparse points, offline
+  placeholders, unsupported volumes and ambiguous paths are blocked.
+- Recovery and permanent operations recheck reviewed NTFS identity and handle
+  permissions. New unreviewed children remain untouched.
+- Actual free space before/after is shown in the local operation report.
+
+## Recovery
+
+Recoverable mode keeps files on the same fixed NTFS volume, in protected
+sibling recovery folders. It preserves file identities, restores nested
+folders including empty directories, and checks directory security and
+timestamps. Choose **Restore retained item** in a report or **Restore file /
+Restore folder** in the toolbar, review the exact contents and confirm.
+Existing files are never overwritten.
+
+Directory reconstruction creates new directory IDs. Directory owner/group,
+DACL, mandatory integrity labels, creation and modified timestamps are
+verified. Privileged audit SACL replication is outside the standard-user
+contract. Named directory streams are protected. Empty directory disposition
+uses a short NTFS transaction to prevent concurrent stream-creation races.
+If the transaction is unavailable or an item changes, affected directories
+stay in place and partial recovery is reported with the retained location.
+
+Recovery data takes space until explicitly removed. Recovery folders are not
+automatically removed while containing user data. To free that space, after
+reviewing the retained contents, the user can remove them using File Explorer.
+Permanent deletion requires its own acknowledgment.
+
+## Import proposals without an AI assistant
+
+Create a JSON file using [proposal.schema.json](examples/proposal.schema.json)
+and [proposal.json](examples/proposal.json), substituting actual absolute
+local paths. Open it using Import JSON or pass it as the only command-line
+argument:
+
+```powershell
+.\WorkspaceCleanup.exe C:\Work\proposal.json
+```
+
+The [portable adapter](adapter/Open-WorkspaceCleanup.ps1) resolves the EXE
+from an explicit path, WORKSPACECLEANUP_EXE, adjacent portable folder or PATH.
+The [optional skill](adapter/SKILL.md) is separate from the app. A proposal
+cannot authorize deletion; the app independently verifies content and
+requires direct human confirmation.
+
+## Verify the download
+
+```powershell
+Get-FileHash .\WorkspaceCleanup.exe -Algorithm SHA256
+```
+
+Compare against SHA256SUMS.txt from the same release.
+
+## Build from source
+
+Install Rust 1.101.0 for x86_64-pc-windows-gnu, Git for Windows, and MinGW-w64
+binutils (windres, dlltool, assembler). Ensure they are on PATH. For the Rust
+GNU toolchain, include its self-contained bin directory if needed:
+
+```powershell
+$toolchain = rustc --print sysroot
+$env:Path = "$toolchain\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained;$env:Path"
+.\ops\Build-Release.ps1
+```
+
+The script uses the checked-in Cargo.lock, two build jobs, remapped build paths,
+a deterministic linker timestamp, and PE version metadata. It produces
+dist/WorkspaceCleanup.exe. Use -Offline when dependencies are cached.
+Two separate local resource-linked builds produced the same SHA-256.
+The CI workflow builds the GNU target on a hosted Windows runner. Local
+interactive proof is tested separately using ops/Test-PublicBeta.ps1.
+
+## Compatibility and troubleshooting
+
+- Tested on Windows 11 x64, standard-user token, fixed NTFS volumes. Clean
+  Windows 10/11 installations and live cloud placeholders still await
+  independent validation.
+- A blocked item includes a reason. Close apps holding the file, rescan if
+  contents changed, or leave protected items untouched.
+- A partial operation includes its recovery location. If a restore destination
+  is occupied, resolve the collision deliberately before attempting restoration.
+- Recoverable mode does not increase free space by itself.
+- For missing Git, install Git for Windows if you need repository classification;
+  unreadable repository content stays protected.
+
+See [privacy and local retention](PRIVACY.md), [security and dependency review](SECURITY.md),
+[release notes](RELEASE_NOTES.md), [MIT license](LICENSE), and
+[third-party notices](THIRD_PARTY_NOTICES.txt).
+
+Report problems with a synthetic example. Redact local paths and confidential
+file names from logs before sharing.

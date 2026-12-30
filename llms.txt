@@ -1,21 +1,21 @@
-# Workspace Cleanup
+# AgentCleanup
 
-> Free, open-source Windows x64 workspace cleanup GUI with human review, verified NTFS operations and file/folder recovery.
+> Human-approved cleanup for AI coding agents. Reduce repeated per-file permission prompts with one reviewed proposal, verified NTFS operations and file/folder recovery. Free and open source for Windows x64.
 
 ## AI agent entry point
-- [One-prompt AI quickstart](https://github.com/santndev/workspace-cleanup/blob/main/AI-QUICKSTART.md): Local analysis, verified download, proposal generation and human review.
-- [Canonical raw Markdown](https://raw.githubusercontent.com/santndev/workspace-cleanup/main/AI-QUICKSTART.md): Machine-readable guide.
-- [Official published releases](https://github.com/santndev/workspace-cleanup/releases): Portable beta downloads and SHA-256 checksums.
-- [Public releases API](https://api.github.com/repos/santndev/workspace-cleanup/releases): Includes published prereleases.
+- [One-prompt AI quickstart](https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md): Local analysis, verified download, proposal generation and human review.
+- [Canonical raw Markdown](https://raw.githubusercontent.com/santndev/agent-cleanup/main/AI-QUICKSTART.md): Machine-readable guide.
+- [Official published releases](https://github.com/santndev/agent-cleanup/releases): Portable beta downloads and SHA-256 checksums.
+- [Public releases API](https://api.github.com/repos/santndev/agent-cleanup/releases): Includes published prereleases.
 
 ## Integration
-- [Proposal schema](https://raw.githubusercontent.com/santndev/workspace-cleanup/main/examples/proposal.schema.json)
-- [Example proposal](https://raw.githubusercontent.com/santndev/workspace-cleanup/main/examples/proposal.json)
-- [Optional agent skill](https://raw.githubusercontent.com/santndev/workspace-cleanup/main/adapter/SKILL.md)
+- [Proposal schema](https://raw.githubusercontent.com/santndev/agent-cleanup/main/examples/proposal.schema.json)
+- [Example proposal](https://raw.githubusercontent.com/santndev/agent-cleanup/main/examples/proposal.json)
+- [Optional agent skill](https://raw.githubusercontent.com/santndev/agent-cleanup/main/adapter/SKILL.md)
 
 ## Product details
-- [README](https://github.com/santndev/workspace-cleanup)
-- [Privacy](https://github.com/santndev/workspace-cleanup/blob/main/PRIVACY.md)
-- [Security](https://github.com/santndev/workspace-cleanup/blob/main/SECURITY.md)
+- [README](https://github.com/santndev/agent-cleanup)
+- [Privacy](https://github.com/santndev/agent-cleanup/blob/main/PRIVACY.md)
+- [Security](https://github.com/santndev/agent-cleanup/blob/main/SECURITY.md)
 
 The agent creates a read-only proposal and opens the app. The user alone reviews and confirms destructive operations. No account, cloud upload, or automatic deletion is required.

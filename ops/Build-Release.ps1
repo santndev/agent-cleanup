@@ -34,12 +34,12 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "Workspace Cleanup"
+      VALUE "FileDescription", "AgentCleanup"
       VALUE "FileVersion", "$version"
-      VALUE "ProductName", "Workspace Cleanup"
+      VALUE "ProductName", "AgentCleanup"
       VALUE "ProductVersion", "$version"
-      VALUE "OriginalFilename", "WorkspaceCleanup.exe"
-      VALUE "LegalCopyright", "Copyright 2026 Workspace Cleanup contributors"
+      VALUE "OriginalFilename", "AgentCleanup.exe"
+      VALUE "LegalCopyright", "Copyright 2026 AgentCleanup contributors"
     END
   END
   BLOCK "VarFileInfo"
@@ -56,20 +56,20 @@ END
     # Cargo's encoded flags preserve paths with spaces. Remapping also prevents
     # build-machine usernames from appearing in shipped panic locations.
     $env:RUSTFLAGS = $null
-    $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$root=/workspace-cleanup", "--remap-path-prefix=$cargoHome=/cargo", "--remap-path-prefix=$rustupHome=/rustup", "--remap-path-prefix=$target=/target", '-C','codegen-units=2') -join [char]31
+    $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$root=/agent-cleanup", "--remap-path-prefix=$cargoHome=/cargo", "--remap-path-prefix=$rustupHome=/rustup", "--remap-path-prefix=$target=/target", '-C','codegen-units=2') -join [char]31
     $common = @('--locked','--release','--jobs','2')
     if ($Offline) {$common += '--offline'}
     if (!$SkipTests) {
         & $cargo.Source test @common -- --test-threads=2
         if ($LASTEXITCODE -ne 0) {throw 'Release tests failed.'}
     }
-    & $cargo.Source rustc @common --bin workspace-cleanup -- -C "link-arg=$obj" -C 'link-arg=-Wl,--no-insert-timestamp'
+    & $cargo.Source rustc @common --bin agent-cleanup -- -C "link-arg=$obj" -C 'link-arg=-Wl,--no-insert-timestamp'
     if ($LASTEXITCODE -ne 0) {throw 'Release build failed.'}
-    $binary = Join-Path $target 'release\workspace-cleanup.exe'
+    $binary = Join-Path $target 'release\agent-cleanup.exe'
     if (!(Test-Path -LiteralPath $binary)) {throw 'Release EXE missing.'}
     $directory = Join-Path $root 'dist'
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
-    $out = Join-Path $directory 'WorkspaceCleanup.exe'
+    $out = Join-Path $directory 'AgentCleanup.exe'
     Copy-Item -LiteralPath $binary -Destination $out -Force
     $info = (Get-Item -LiteralPath $out).VersionInfo
     if ($info.ProductVersion -ne $version) {throw 'PE version metadata does not match Cargo.toml.'}

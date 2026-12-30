@@ -1,11 +1,14 @@
 # Privacy
 
-Workspace Cleanup runs locally on Windows. It has no account, telemetry,
+AgentCleanup runs locally on Windows. It has no account, telemetry,
 analytics, automatic uploads or network service. It reads the selected
 workspaces and local Git metadata to build a reviewable list. Git launches
 locally with protected configuration and does not fetch repositories.
 
 ## Local records
+
+The existing WorkspaceCleanup storage directory and recovery format remain
+compatible with AgentCleanup, so upgrading does not lose access to saved records.
 
 - `%LOCALAPPDATA%\WorkspaceCleanup\operations.log` records original and
   recovery paths, operation results and disk free-space readings. The app keeps
@@ -19,7 +22,7 @@ locally with protected configuration and does not fetch repositories.
   is explicitly restored or removed. They have no automatic expiration.
 
 Use **View report** to inspect or copy the latest operation. To remove saved
-history, close Workspace Cleanup, open the local application data directory
+history, close AgentCleanup, open the local application data directory
 above in File Explorer, and delete only the operation log. Recovery folders
 contain actual retained data and should be handled separately. You can remove
 obsolete proposal files manually after closing the app.

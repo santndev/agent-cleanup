@@ -555,7 +555,8 @@ impl App {
                     let source = self.source_label();
                     ui.vertical(|ui| {
                         ui.set_width((ui.available_width() * 0.25).clamp(170., 280.));
-                        ui.heading("Workspace Cleanup");
+                        ui.heading("AgentCleanup");
+                        ui.label(egui::RichText::new("AI proposes. You approve.").small());
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&source).small().color(muted_color(ui)),
@@ -1264,7 +1265,7 @@ impl eframe::App for App {
 fn main() -> eframe::Result {
     let proposal = std::env::args_os().nth(1).map(PathBuf::from);
     eframe::run_native(
-        "Workspace Cleanup",
+        "AgentCleanup",
         eframe::NativeOptions {
             viewport: egui::ViewportBuilder::default()
                 .with_inner_size([1190., 630.])

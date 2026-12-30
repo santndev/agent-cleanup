@@ -1,6 +1,6 @@
-# Workspace Cleanup 0.2.0-beta.1
+# AgentCleanup 0.2.0-beta.2
 
-First free public beta for Windows x64.
+AgentCleanup is the new name for Workspace Cleanup. AI proposes, you approve, and AgentCleanup executes. This beta retains existing proposal and recovery compatibility.
 
 ## Highlights
 
@@ -16,8 +16,8 @@ First free public beta for Windows x64.
 
 ## Download
 
-Use `WorkspaceCleanup-windows-x64.zip` for the complete portable package.
-Extract and run `WorkspaceCleanup.exe`. The standalone EXE is also provided.
+Use `AgentCleanup-windows-x64.zip` for the complete portable package.
+Extract and run `AgentCleanup.exe`. The standalone EXE is also provided.
 Verify the SHA-256 using `SHA256SUMS.txt`. No administrator privileges are
 required.
 

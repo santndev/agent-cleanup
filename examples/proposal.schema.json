@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Workspace Cleanup proposal version 1",
+  "title": "AgentCleanup proposal version 1",
   "type": "object",
   "required": ["schemaVersion", "entries"],
   "properties": {

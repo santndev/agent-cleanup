@@ -1,6 +1,7 @@
 /target/
 /dist/
 /WorkspaceCleanup.exe
+/AgentCleanup.exe
 /HANDOFF.md
 /PRODUCT_REVIEW.md
 *.log

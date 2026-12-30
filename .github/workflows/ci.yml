@@ -16,7 +16,7 @@ on:
       store_package_version:
         description: Store package version (fourth component must be zero)
         type: string
-        default: '0.2.0.0'
+        default: '0.2.1.0'
 permissions:
   contents: read
   actions: read
@@ -58,8 +58,8 @@ jobs:
       - name: Verify release artifact metadata and hash
         shell: pwsh
         run: |
-          Get-Item ./dist/WorkspaceCleanup.exe | Select-Object Name,Length,VersionInfo
-          Get-FileHash ./dist/WorkspaceCleanup.exe -Algorithm SHA256
+          Get-Item ./dist/AgentCleanup.exe | Select-Object Name,Length,VersionInfo
+          Get-FileHash ./dist/AgentCleanup.exe -Algorithm SHA256
       - name: Validate signing release prerequisites
         if: inputs.sign_release
         shell: pwsh
@@ -74,7 +74,7 @@ jobs:
           foreach ($name in 'SIGNPATH_ORGANIZATION_ID','SIGNPATH_PROJECT_SLUG','SIGNPATH_POLICY_SLUG','SIGNPATH_ARTIFACT_SLUG') {
             if (-not [Environment]::GetEnvironmentVariable($name)) { throw "Missing repository variable $name" }
           }
-          $version = (Get-Item ./dist/WorkspaceCleanup.exe).VersionInfo.ProductVersion
+          $version = (Get-Item ./dist/AgentCleanup.exe).VersionInfo.ProductVersion
           if ($version -notmatch '^\d+\.\d+\.\d+-beta\.\d+$') { throw 'Expected a beta version.' }
           $tags = gh api --paginate "repos/$env:GITHUB_REPOSITORY/tags?per_page=100" --jq '.[].name'
           if ($LASTEXITCODE -ne 0) { throw 'Cannot check existing release tags.' }
@@ -85,7 +85,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned-exe
-          path: dist/WorkspaceCleanup.exe
+          path: dist/AgentCleanup.exe
           if-no-files-found: error
       - name: Request SignPath signing
         if: inputs.sign_release
@@ -104,14 +104,14 @@ jobs:
         if: inputs.sign_release
         shell: pwsh
         run: |
-          $signed = Get-Item -LiteralPath ./signed/WorkspaceCleanup.exe
+          $signed = Get-Item -LiteralPath ./signed/AgentCleanup.exe
           $sig = Get-AuthenticodeSignature -LiteralPath $signed.FullName
           if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch '(?:^|,\s*)CN=SignPath Foundation(?:,|$)' -or -not $sig.TimeStamperCertificate) {
             throw 'Expected a valid, timestamped SignPath Foundation signature.'
           }
-          $unsigned = (Get-Item ./dist/WorkspaceCleanup.exe).VersionInfo
-          if ($signed.VersionInfo.ProductName -ne 'Workspace Cleanup' -or $signed.VersionInfo.ProductVersion -ne $unsigned.ProductVersion) { throw 'Signed binary metadata mismatch.' }
-          Copy-Item -LiteralPath $signed.FullName -Destination ./dist/WorkspaceCleanup.exe -Force
+          $unsigned = (Get-Item ./dist/AgentCleanup.exe).VersionInfo
+          if ($signed.VersionInfo.ProductName -ne 'AgentCleanup' -or $signed.VersionInfo.ProductVersion -ne $unsigned.ProductVersion) { throw 'Signed binary metadata mismatch.' }
+          Copy-Item -LiteralPath $signed.FullName -Destination ./dist/AgentCleanup.exe -Force
       - name: Package and verify beta release files
         shell: pwsh
         run: |
@@ -122,8 +122,8 @@ jobs:
         with:
           name: ${{ inputs.sign_release && 'signed-beta' || 'unsigned-beta' }}
           path: |
-            dist/WorkspaceCleanup.exe
-            dist/WorkspaceCleanup-windows-x64.zip
+            dist/AgentCleanup.exe
+            dist/AgentCleanup-windows-x64.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
       - name: Build and verify MSIX
@@ -136,18 +136,18 @@ jobs:
           STORE_VERSION: ${{ inputs.store_package_version }}
         run: |
           if (!$env:STORE_NAME -and !$env:STORE_PUBLISHER -and !$env:STORE_DISPLAY_NAME) {
-            $env:STORE_NAME = 'WorkspaceCleanup.Validation'
-            $env:STORE_PUBLISHER = 'CN=WorkspaceCleanup Validation'
-            $env:STORE_DISPLAY_NAME = 'Workspace Cleanup Validation'
+            $env:STORE_NAME = 'AgentCleanup.Validation'
+            $env:STORE_PUBLISHER = 'CN=AgentCleanup Validation'
+            $env:STORE_DISPLAY_NAME = 'AgentCleanup Validation'
           }
           if (!$env:STORE_NAME -or !$env:STORE_PUBLISHER -or !$env:STORE_DISPLAY_NAME) { throw 'Incomplete Store identity configuration.' }
           ./ops/Build-MSIX.ps1 -PackageName $env:STORE_NAME -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_DISPLAY_NAME -PackageVersion $env:STORE_VERSION
-          python -c "import zipfile,pathlib; z=zipfile.ZipFile('dist/WorkspaceCleanup-x64.msix'); assert z.testzip() is None; assert z.read('WorkspaceCleanup.exe')==pathlib.Path('dist/WorkspaceCleanup.exe').read_bytes(); assert {'AppxManifest.xml','AppxBlockMap.xml','Assets/Logo44.png','Assets/Logo50.png','Assets/Logo150.png'} <= set(z.namelist()); print('MSIX package integrity verified')"
+          python -c "import zipfile,pathlib; z=zipfile.ZipFile('dist/AgentCleanup-x64.msix'); assert z.testzip() is None; assert z.read('AgentCleanup.exe')==pathlib.Path('dist/AgentCleanup.exe').read_bytes(); assert {'AppxManifest.xml','AppxBlockMap.xml','Assets/Logo44.png','Assets/Logo50.png','Assets/Logo150.png'} <= set(z.namelist()); print('MSIX package integrity verified')"
           if ($LASTEXITCODE -ne 0) { throw 'MSIX content verification failed.' }
       - name: Upload MSIX
         if: inputs.build_msix
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ vars.STORE_PACKAGE_NAME && 'store-msix' || 'msix-validation' }}
-          path: dist/WorkspaceCleanup-x64.msix
+          path: dist/AgentCleanup-x64.msix
           if-no-files-found: error

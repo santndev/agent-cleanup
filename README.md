@@ -1,23 +1,30 @@
-# Workspace Cleanup
+# AgentCleanup
 
-A free, open-source, portable Windows tool for reviewing and reclaiming
-workspace space. Built with Rust and egui.
+**Human-approved cleanup for AI coding agents.**
 
-**Public beta:** [download the latest beta](https://github.com/santndev/workspace-cleanup/releases).
+AI agents discover caches, build output and temporary files, but repeated
+permission prompts and checking individual paths interrupt developer work.
+AgentCleanup lets an agent prepare one read-only proposal. You review the
+actual files, confirm the scope once, and the local app performs the operation
+with NTFS safeguards and recovery. Free, open source, and built with Rust and egui.
+
+**AI proposes. You approve. AgentCleanup executes.**
+
+**Public beta:** [download the latest beta](https://github.com/santndev/agent-cleanup/releases).
 
 ## Use with an AI coding agent
 
 Give your local Windows coding agent this single prompt:
 
-> Clean up this workspace with Workspace Cleanup: https://github.com/santndev/workspace-cleanup/blob/main/AI-QUICKSTART.md. Download the official release if needed, analyze read-only, and open a proposal for my review and confirmation.
+> Clean up this workspace with AgentCleanup: https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Download the official release if needed, analyze read-only, and open a proposal for my review and confirmation.
 
 See the [AI Quickstart](AI-QUICKSTART.md) and [agent-readable index](llms.txt).
 No model-specific plugin or account is required.
 
 ## Get started
 
-1. Download **WorkspaceCleanup-windows-x64.zip** from Releases, extract it and verify the SHA-256 checksum.
-2. Open WorkspaceCleanup.exe, then **Choose workspace**, **Local caches**, or **Import JSON**.
+1. Download **AgentCleanup-windows-x64.zip** from Releases, extract it and verify the SHA-256 checksum.
+2. Open AgentCleanup.exe, then **Choose workspace**, **Local caches**, or **Import JSON**.
 3. Review the candidates and toggle individual items or Select All / Unselect All. Only verified regenerable caches start selected.
 4. Choose **Recoverable** or **Permanent**, review the exact scope and confirm inside the app.
 
@@ -76,11 +83,13 @@ local paths. Open it using Import JSON or pass it as the only command-line
 argument:
 
 ```powershell
-.\WorkspaceCleanup.exe C:\Work\proposal.json
+.\AgentCleanup.exe C:\Work\proposal.json
 ```
 
 The [portable adapter](adapter/Open-WorkspaceCleanup.ps1) resolves the EXE
-from an explicit path, WORKSPACECLEANUP_EXE, adjacent portable folder or PATH.
+from an explicit path, AGENTCLEANUP_EXE, adjacent portable folder or PATH.
+It also accepts the previous executable name and WORKSPACECLEANUP_EXE. Existing
+proposals, recovery folders and local records from Workspace Cleanup remain usable.
 The [optional skill](adapter/SKILL.md) is separate from the app. A proposal
 cannot authorize deletion; the app independently verifies content and
 requires direct human confirmation.
@@ -88,7 +97,7 @@ requires direct human confirmation.
 ## Verify the download
 
 ```powershell
-Get-FileHash .\WorkspaceCleanup.exe -Algorithm SHA256
+Get-FileHash .\AgentCleanup.exe -Algorithm SHA256
 ```
 
 Compare against SHA256SUMS.txt from the same release.
@@ -122,7 +131,7 @@ $env:Path = "$toolchain\lib\rustlib\x86_64-pc-windows-gnu\bin\self-contained;$en
 
 The script uses the checked-in Cargo.lock, two build jobs, remapped build paths,
 a deterministic linker timestamp, and PE version metadata. It produces
-dist/WorkspaceCleanup.exe. Use -Offline when dependencies are cached.
+dist/AgentCleanup.exe. Use -Offline when dependencies are cached.
 Two separate local resource-linked builds produced the same SHA-256.
 The CI workflow builds the GNU target on a hosted Windows runner. Local
 interactive proof is tested separately using ops/Test-PublicBeta.ps1.

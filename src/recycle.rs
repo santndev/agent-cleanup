@@ -70,7 +70,7 @@ fn receipt_root(source: &Path) -> Result<&Path> {
             path.file_name()
                 .is_some_and(|name| is_recovery_name(&name.to_string_lossy()))
         })
-        .ok_or("Choose a file or folder inside a WorkspaceCleanup recovery folder".into())
+        .ok_or("Choose a file or folder inside an AgentCleanup recovery folder".into())
 }
 
 pub fn restore_destination(source: &Path) -> Result<PathBuf> {

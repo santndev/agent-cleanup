@@ -3227,8 +3227,8 @@ dependencies = [
 ]
 
 [[package]]
-name = "workspace-cleanup"
-version = "0.2.0-beta.1"
+name = "agent-cleanup"
+version = "0.2.0-beta.2"
 dependencies = [
  "eframe",
  "rfd",

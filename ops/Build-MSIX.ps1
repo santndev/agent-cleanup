@@ -7,8 +7,8 @@ param(
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $dist = Join-Path $root 'dist'
-$exe = Get-Item -LiteralPath (Join-Path $dist 'WorkspaceCleanup.exe')
-if ($exe.VersionInfo.ProductName -ne 'Workspace Cleanup') { throw 'Unexpected executable metadata.' }
+$exe = Get-Item -LiteralPath (Join-Path $dist 'AgentCleanup.exe')
+if ($exe.VersionInfo.ProductName -ne 'AgentCleanup') { throw 'Unexpected executable metadata.' }
 $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
 $makeappx = Get-ChildItem -LiteralPath $sdk -Directory | Sort-Object Name -Descending |
     ForEach-Object { Join-Path $_.FullName 'x64\makeappx.exe' } |
@@ -48,18 +48,18 @@ try {
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
  IgnorableNamespaces="uap uap3 desktop desktop6 rescap">
  <Identity Name="$name" Publisher="$subject" Version="$PackageVersion" ProcessorArchitecture="x64" />
- <Properties><DisplayName>Workspace Cleanup</DisplayName><PublisherDisplayName>$display</PublisherDisplayName><Logo>Assets\Logo50.png</Logo>
+ <Properties><DisplayName>AgentCleanup</DisplayName><PublisherDisplayName>$display</PublisherDisplayName><Logo>Assets\Logo50.png</Logo>
   <desktop6:FileSystemWriteVirtualization>disabled</desktop6:FileSystemWriteVirtualization></Properties>
  <Resources><Resource Language="en-us" /></Resources>
  <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.18362.0" MaxVersionTested="10.0.26100.0" /></Dependencies>
- <Applications><Application Id="App" Executable="WorkspaceCleanup.exe" EntryPoint="Windows.FullTrustApplication">
-  <uap:VisualElements DisplayName="Workspace Cleanup" Description="Review and reclaim developer workspace storage" BackgroundColor="#161E2C" Square150x150Logo="Assets\Logo150.png" Square44x44Logo="Assets\Logo44.png" />
-  <Extensions><uap3:Extension Category="windows.appExecutionAlias" Executable="WorkspaceCleanup.exe" EntryPoint="Windows.FullTrustApplication"><uap3:AppExecutionAlias><desktop:ExecutionAlias Alias="WorkspaceCleanup.exe" /></uap3:AppExecutionAlias></uap3:Extension></Extensions>
+ <Applications><Application Id="App" Executable="AgentCleanup.exe" EntryPoint="Windows.FullTrustApplication">
+  <uap:VisualElements DisplayName="AgentCleanup" Description="Human-approved cleanup for AI coding agents" BackgroundColor="#161E2C" Square150x150Logo="Assets\Logo150.png" Square44x44Logo="Assets\Logo44.png" />
+  <Extensions><uap3:Extension Category="windows.appExecutionAlias" Executable="AgentCleanup.exe" EntryPoint="Windows.FullTrustApplication"><uap3:AppExecutionAlias><desktop:ExecutionAlias Alias="AgentCleanup.exe" /></uap3:AppExecutionAlias></uap3:Extension></Extensions>
  </Application></Applications>
  <Capabilities><rescap:Capability Name="runFullTrust" /><rescap:Capability Name="unvirtualizedResources" /></Capabilities>
 </Package>
 "@ | Set-Content -LiteralPath (Join-Path $staging 'AppxManifest.xml') -Encoding utf8
-    $package = Join-Path $dist 'WorkspaceCleanup-x64.msix'
+    $package = Join-Path $dist 'AgentCleanup-x64.msix'
     & $makeappx pack /d $staging /p $package /o
     if ($LASTEXITCODE -ne 0) { throw 'MSIX packaging or manifest validation failed.' }
     Get-FileHash -LiteralPath $package -Algorithm SHA256

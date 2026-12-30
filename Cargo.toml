@@ -1,10 +1,10 @@
 [package]
-name = "workspace-cleanup"
-version = "0.2.0-beta.1"
+name = "agent-cleanup"
+version = "0.2.0-beta.2"
 edition = "2021"
 license = "MIT"
-description = "Review-first Windows workspace cleanup with recoverable NTFS file operations"
-repository = "https://github.com/santndev/workspace-cleanup"
+description = "Human-approved cleanup for AI coding agents with recoverable NTFS file operations"
+repository = "https://github.com/santndev/agent-cleanup"
 
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "accesskit"] }

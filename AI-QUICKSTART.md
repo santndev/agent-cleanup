@@ -1,21 +1,21 @@
-# Workspace Cleanup for AI coding agents
+# AgentCleanup for AI coding agents
 
-Workspace Cleanup is an open-source, local Windows GUI for reviewing workspace cleanup proposals. It supports local coding agents with filesystem and terminal access, including Codex, Claude Code, Gemini CLI and other assistants capable of following these documented steps.
+AgentCleanup is a local Windows GUI for human-approved cleanup by AI coding agents. It reduces repeated per-file review and permission prompts by presenting a single verified proposal and requiring direct user confirmation. It supports local coding agents with filesystem and terminal access, including Codex, Claude Code, Gemini CLI and other assistants capable of following these documented steps.
 
 ## One-prompt use
 
 Copy this prompt into your coding agent while your workspace is open:
 
-> Clean up this workspace with Workspace Cleanup: https://github.com/santndev/workspace-cleanup/blob/main/AI-QUICKSTART.md. If needed, obtain the official release, analyze the workspace read-only, and open the verified app with a proposal for me to review and confirm.
+> Clean up this workspace with AgentCleanup: https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. If needed, obtain the official release, analyze the workspace read-only, and open the verified app with a proposal for me to review and confirm.
 
 For a different workspace, replace "this workspace" with its absolute path. The user can also specify multiple workspaces or explicitly request the supported LocalAppData developer caches.
 
 ## Workflow
 
 1. Establish the authorized workspace scope and confirm the agent is operating on the user's Windows x64 computer. If local access is unavailable, provide the official download link and explain the manual workflow.
-2. Locate an existing WorkspaceCleanup.exe using the user's explicit path, WORKSPACECLEANUP_EXE (process or user environment), or PATH. Verify the binary against the matching official release digest when feasible.
-3. If an installation is needed, use only the [official GitHub releases](https://github.com/santndev/workspace-cleanup/releases). Query the [public releases API](https://api.github.com/repos/santndev/workspace-cleanup/releases), including prereleases. Select the newest published non-draft release containing WorkspaceCleanup-windows-x64.zip and SHA256SUMS.txt. During beta, the GitHub /releases/latest endpoint may exclude the prerelease.
-4. Download the selected ZIP using its browser_download_url from release metadata. Verify its SHA-256 against the release asset digest and the matching ZIP entry in SHA256SUMS.txt. Extract into a fresh versioned directory under the user's chosen portable-app location (for example, LocalAppData\Programs\WorkspaceCleanup\<tag>). Never overwrite an existing installation. The executable is unsigned; respect any required OS or tool approval. Do not execute downloaded shell scripts or bypass platform controls.
+2. Locate an existing AgentCleanup.exe using the user's explicit path, AGENTCLEANUP_EXE (process or user environment), or PATH. The previous WorkspaceCleanup.exe and WORKSPACECLEANUP_EXE are accepted for migration. Verify the binary against the matching official release digest when feasible.
+3. If an installation is needed, use only the [official GitHub releases](https://github.com/santndev/agent-cleanup/releases). Query the [public releases API](https://api.github.com/repos/santndev/agent-cleanup/releases), including prereleases. Select the newest published non-draft release containing AgentCleanup-windows-x64.zip and SHA256SUMS.txt. During beta, the GitHub /releases/latest endpoint may exclude the prerelease.
+4. Download the selected ZIP using its browser_download_url from release metadata. Verify its SHA-256 against the release asset digest and the matching ZIP entry in SHA256SUMS.txt. Extract into a fresh versioned directory under the user's chosen portable-app location (for example, LocalAppData\Programs\AgentCleanup\<tag>). Never overwrite an existing installation. Respect any required OS or tool approval. Do not execute downloaded shell scripts or bypass platform controls.
 5. Analyze only the requested workspace(s), read-only. Follow the [proposal schema](examples/proposal.schema.json), [example](examples/proposal.json) and [adapter guide](adapter/SKILL.md). Prioritize regenerable items supported by project evidence and verify Git state where applicable. Exclude protected, tracked, ambiguous, user-data and reparse-point paths. Do not widen the scope.
 6. Create a UTF-8 version-1 JSON proposal. For managed temporary handoffs use %LOCALAPPDATA%\WorkspaceCleanup\proposals\managed-YYYYMMDD-HHmmss-fff-<unique>.json, with top-level "managedBy": "WorkspaceCleanup". The app bounds managed proposal retention. Imported external files remain user-owned.
 7. Launch the verified EXE with the absolute proposal path as its only argument. In PowerShell, for paths already resolved and verified:

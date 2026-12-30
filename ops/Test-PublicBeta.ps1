@@ -23,7 +23,7 @@ if ($resolved -ne $sandbox -or !$resolved.StartsWith($profile+'\WorkspaceCleanup
 $oldPath = $env:PATH
 $app = $null
 try {
-    $exe = Join-Path $sandbox 'WorkspaceCleanup.exe'
+    $exe = Join-Path $sandbox 'AgentCleanup.exe'
     $tests = Join-Path $sandbox 'WorkspaceCleanup-tests.exe'
     Copy-Item -LiteralPath $exeSource -Destination $exe
     Copy-Item -LiteralPath $testSource -Destination $tests
@@ -63,7 +63,7 @@ try {
     Add-Type -AssemblyName UIAutomationClient
     function Elements {
         $window = [System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.Condition]::TrueCondition) |
-            Where-Object {$_.Current.ProcessId -eq $app.Id -and $_.Current.Name -eq 'Workspace Cleanup'} | Select-Object -First 1
+            Where-Object {$_.Current.ProcessId -eq $app.Id -and $_.Current.Name -eq 'AgentCleanup'} | Select-Object -First 1
         if ($window) { $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) }
     }
     function Button($name) {

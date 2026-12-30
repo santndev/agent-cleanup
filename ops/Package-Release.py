@@ -5,11 +5,11 @@ import zipfile
 
 root = Path(__file__).resolve().parent.parent
 dist = root / "dist"
-exe = dist / "WorkspaceCleanup.exe"
+exe = dist / "AgentCleanup.exe"
 if not exe.is_file():
     raise SystemExit("Build the release before packaging")
 files = {
-    "WorkspaceCleanup.exe": exe,
+    "AgentCleanup.exe": exe,
     **{name: root / name for name in (
         "README.md", "LICENSE", "THIRD_PARTY_NOTICES.txt", "PRIVACY.md",
         "RELEASE_NOTES.md", "SECURITY.md",
@@ -17,7 +17,7 @@ files = {
         "adapter/Open-WorkspaceCleanup.ps1", "adapter/SKILL.md",
     )},
 }
-archive = dist / "WorkspaceCleanup-windows-x64.zip"
+archive = dist / "AgentCleanup-windows-x64.zip"
 with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as package:
     for name, path in sorted(files.items()):
         info = zipfile.ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))

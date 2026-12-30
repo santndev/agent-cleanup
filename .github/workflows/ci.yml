@@ -92,7 +92,7 @@ jobs:
           wait-for-completion: true
           wait-for-completion-timeout-in-seconds: 1800
           output-artifact-directory: signed
-      - name: Verify signed EXE and package
+      - name: Verify signed EXE
         if: inputs.sign_release
         shell: pwsh
         run: |
@@ -104,13 +104,15 @@ jobs:
           $unsigned = (Get-Item ./dist/WorkspaceCleanup.exe).VersionInfo
           if ($signed.VersionInfo.ProductName -ne 'Workspace Cleanup' -or $signed.VersionInfo.ProductVersion -ne $unsigned.ProductVersion) { throw 'Signed binary metadata mismatch.' }
           Copy-Item -LiteralPath $signed.FullName -Destination ./dist/WorkspaceCleanup.exe -Force
+      - name: Package and verify beta release files
+        shell: pwsh
+        run: |
           python ops/Package-Release.py
           if ($LASTEXITCODE -ne 0) { throw 'Packaging failed.' }
-      - name: Upload verified signed release files
-        if: inputs.sign_release
+      - name: Upload verified beta release files
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: signed-beta
+          name: ${{ inputs.sign_release && 'signed-beta' || 'unsigned-beta' }}
           path: |
             dist/WorkspaceCleanup.exe
             dist/WorkspaceCleanup-windows-x64.zip

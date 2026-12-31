@@ -1,6 +1,6 @@
 [package]
 name = "agent-cleanup"
-version = "0.2.0-beta.6"
+version = "0.2.0-beta.7"
 edition = "2021"
 license = "MIT"
 description = "Human-approved cleanup for AI coding agents with recoverable NTFS file operations"

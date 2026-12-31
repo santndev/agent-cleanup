@@ -1,3 +1,11 @@
+# AgentCleanup 0.2.0-beta.7
+
+- Recognizes Git for Windows installed through Scoop, including custom SCOOP directories. The resolved executable must remain inside Scoop's Git app directory.
+- Preserves Git tracked-file checks and blocks repository cleanup when Git cannot be verified.
+- Includes the DirectX 12 portable interface and one-prompt setup from beta.6.
+
+Windows x64 portable prerelease, unsigned. Verify SHA256SUMS.txt before running. Scoop support has local regression coverage and awaits validation on the reported Windows Server environment.
+
 # AgentCleanup 0.2.0-beta.6
 
 - Portable Windows GUI uses DirectX 12, including systems whose OpenGL implementation is older than 2.0. Support on Windows Server 2022 and WARP remains to be verified on the target system.

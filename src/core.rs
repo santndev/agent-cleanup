@@ -275,9 +275,29 @@ fn git_executable() -> Option<PathBuf> {
     if let Ok(local) = local_app_data() {
         locations.push(local.join("Programs/Git/cmd/git.exe"));
     }
-    locations
+    if let Some(path) = locations
         .into_iter()
         .find_map(|path| normalized(&path).ok().filter(|path| path.is_file()))
+    {
+        return Some(path);
+    }
+    // Scoop's `current` is a junction. Resolve it only within Scoop's Git app
+    // directory and validate the resolved path before executing it.
+    let profile = std::env::var_os("USERPROFILE")?;
+    let scoop = std::env::var_os("SCOOP")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(profile).join("scoop"));
+    scoop_git(&scoop.join("apps/git"))
+}
+fn scoop_git(root: &Path) -> Option<PathBuf> {
+    let root = normalized(root).ok()?;
+    let candidate = fs::canonicalize(root.join("current/cmd/git.exe")).ok()?;
+    let executable = normalized(&candidate).ok()?;
+    if executable.is_file() && inside(&executable, &root) {
+        Some(executable)
+    } else {
+        None
+    }
 }
 fn git_command(executable: &Path) -> Command {
     let mut command = Command::new(executable);
@@ -1683,6 +1703,39 @@ mod tests {
         assert!(delete(&reviewed, true).is_err());
         assert!(renamed.exists());
     }
+    #[test]
+    fn scoop_git_rejects_a_junction_outside_git_directory() {
+        let root = Sandbox::new();
+        let outside = Sandbox::new();
+        fs::create_dir_all(outside.0.join("cmd")).unwrap();
+        fs::write(outside.0.join("cmd/git.exe"), b"fixture").unwrap();
+        let status = Command::new("cmd.exe")
+            .creation_flags(0x08000000)
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(root.0.join("current"))
+            .arg(&outside.0)
+            .output()
+            .unwrap();
+        assert!(status.status.success());
+        assert!(scoop_git(&root.0).is_none());
+        let local = Sandbox::new();
+        let version = local.0.join("2.0");
+        fs::create_dir_all(version.join("cmd")).unwrap();
+        fs::write(version.join("cmd/git.exe"), b"fixture").unwrap();
+        let status = Command::new("cmd.exe")
+            .creation_flags(0x08000000)
+            .args(["/d", "/c", "mklink", "/J"])
+            .arg(local.0.join("current"))
+            .arg(&version)
+            .output()
+            .unwrap();
+        assert!(status.status.success());
+        assert_eq!(
+            scoop_git(&local.0),
+            normalized(&version.join("cmd/git.exe")).ok()
+        );
+    }
+
     #[test]
     fn git_missing_fails_closed_and_json_cannot_claim_recommendation() {
         let s = Sandbox::new();

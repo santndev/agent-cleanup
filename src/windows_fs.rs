@@ -349,12 +349,33 @@ fn open_confirmed(node: &Node, write_sharing: bool) -> Result<File> {
 /// Rename the already verified file, without replacing an existing destination.
 /// Both source and destination ancestors are held by the caller.
 fn rename_handle(file: &File, destination: &Path) -> Result<()> {
-    let name: Vec<u16> = destination.as_os_str().encode_wide().collect();
+    rename_with_root(file, destination.as_os_str(), std::ptr::null_mut())
+}
+
+fn rename_to_physical_parent(file: &File, destination: &Path) -> Result<()> {
+    let parent = destination.parent().ok_or("Missing destination parent")?;
+    let parent_handle = open(
+        parent,
+        FILE_READ_ATTRIBUTES | FILE_READ_DATA,
+        FILE_SHARE_READ | FILE_SHARE_WRITE,
+    )?;
+    require_real_path(&parent_handle, parent)?;
+    let name = destination.file_name().ok_or("Missing destination name")?;
+    rename_with_root(file, name, parent_handle.as_raw_handle())
+}
+
+fn rename_with_root(
+    file: &File,
+    destination: &std::ffi::OsStr,
+    root: windows_sys::Win32::Foundation::HANDLE,
+) -> Result<()> {
+    let name: Vec<u16> = destination.encode_wide().collect();
     let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
     let length = offset + (name.len() + 1) * std::mem::size_of::<u16>();
     let mut buffer = vec![0usize; length.div_ceil(std::mem::size_of::<usize>())];
     let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     unsafe {
+        (*info).RootDirectory = root;
         (*info).FileNameLength = (name.len() * 2) as u32;
         std::ptr::copy_nonoverlapping(name.as_ptr(), (*info).FileName.as_mut_ptr(), name.len());
         if SetFileInformationByHandle(
@@ -421,7 +442,11 @@ fn move_file_inner(
     validate_volume(destination)?;
     let file = open_confirmed(node, false)?;
     before_move()?;
-    rename_handle(&file, destination)?;
+    if require_physical {
+        rename_to_physical_parent(&file, destination)?;
+    } else {
+        rename_handle(&file, destination)?;
+    }
     if require_physical {
         if let Err(error) = require_real_path(&file, destination) {
             let rollback = rename_handle(&file, &node.path);
@@ -619,7 +644,7 @@ pub fn move_tree(
             )
             .map_err(|e| format!("Copy directory {}: {e}", node.path.display()))?;
             if let Some(stage) = staged {
-                rename_handle(&mirror, &target)?;
+                rename_to_physical_parent(&mirror, &target)?;
                 if let Err(error) = require_real_path(&mirror, &target) {
                     let rollback = rename_handle(&mirror, &stage);
                     return Err(format!("{error}; rollback: {rollback:?}"));

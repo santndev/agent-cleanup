@@ -123,11 +123,19 @@ fn protected_path(p: &Path, local_cache: bool) -> bool {
                 )
         })
 }
-pub(crate) const LOCAL_CACHE_FOLDERS: [(&str, &str); 4] = [
-    ("go-build", "Regenerable Go build cache"),
-    ("npm-cache", "Regenerable npm download cache"),
-    ("pip\\Cache", "Regenerable pip download and wheel cache"),
-    ("Temp\\node-compile-cache", "Regenerable Node compile cache"),
+pub(crate) const LOCAL_CACHE_FOLDERS: [(&str, &str, &str); 4] = [
+    ("go-build", "Regenerable Go build cache", "go"),
+    ("npm-cache", "Regenerable npm download cache", "npm"),
+    (
+        "pip\\Cache",
+        "Regenerable pip download and wheel cache",
+        "pip",
+    ),
+    (
+        "Temp\\node-compile-cache",
+        "Regenerable Node compile cache",
+        "node",
+    ),
 ];
 pub fn local_app_data() -> Result<PathBuf> {
     known_folder(CSIDL_LOCAL_APPDATA as i32)
@@ -161,7 +169,7 @@ fn local_cache_label(local: &Path, workspace: &Path, path: &Path) -> Option<&'st
     if workspace != local {
         return None;
     }
-    LOCAL_CACHE_FOLDERS.iter().find_map(|(relative, label)| {
+    LOCAL_CACHE_FOLDERS.iter().find_map(|(relative, label, _)| {
         let expected = local.join(relative);
         (key(path) == key(&expected) && normalized(&expected).as_deref().ok() == Some(path))
             .then_some(*label)
@@ -526,7 +534,7 @@ pub fn scan(root: &Path) -> Result<Vec<Entry>> {
         if local.as_ref().is_some_and(|local| *local == root) {
             return Ok(LOCAL_CACHE_FOLDERS
                 .iter()
-                .filter_map(|(relative, label)| {
+                .filter_map(|(relative, label, _)| {
                     let path = root.join(relative);
                     match fs::symlink_metadata(&path) {
                         Err(e) if e.kind() == io::ErrorKind::NotFound => None,
@@ -814,7 +822,7 @@ mod tests {
                 .unwrap_or_else(|_| "Temp\\node-compile-cache".into());
             assert!(LOCAL_CACHE_FOLDERS
                 .iter()
-                .any(|(path, _)| *path == relative));
+                .any(|(path, _, _)| *path == relative));
             let cache = local.join(relative);
             match action.as_str() {
                 "retain" | "permanent" => {
@@ -1237,7 +1245,7 @@ mod tests {
         let local = sandbox.0.join("AppData/Local");
         fs::create_dir_all(&local).unwrap();
         let local = normalized(&local).unwrap();
-        for (relative, label) in LOCAL_CACHE_FOLDERS {
+        for (relative, label, _) in LOCAL_CACHE_FOLDERS {
             let folder = local.join(relative);
             fs::create_dir_all(&folder).unwrap();
             fs::write(folder.join("generated.cache"), b"cache").unwrap();

@@ -365,7 +365,7 @@ fn rename_to_physical_parent(file: &File, destination: &Path) -> Result<()> {
     let parent_handle = open(
         parent,
         FILE_READ_ATTRIBUTES | FILE_READ_DATA,
-        FILE_SHARE_READ | FILE_SHARE_WRITE,
+        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
     )?;
     require_real_path(&parent_handle, parent)?;
     let name = destination.file_name().ok_or("Missing destination name")?;

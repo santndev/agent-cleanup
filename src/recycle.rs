@@ -21,7 +21,7 @@ extern "system" {
     fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
 }
 
-fn packaged_cache(source: &Path) -> Result<Option<usize>> {
+fn packaged_cache(source: &Path) -> Result<Option<&'static str>> {
     let mut length = 0;
     match unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) } {
         15700 => return Ok(None), // APPMODEL_ERROR_NO_PACKAGE
@@ -31,17 +31,19 @@ fn packaged_cache(source: &Path) -> Result<Option<usize>> {
     let local = core::local_app_data()?;
     Ok(core::LOCAL_CACHE_FOLDERS
         .iter()
-        .position(|(relative, _)| core::key(source) == core::key(&local.join(relative))))
+        .find_map(|(relative, _, tag)| {
+            (core::key(source) == core::key(&local.join(relative))).then_some(*tag)
+        }))
 }
 
-fn receipt_folder(parent: &Path, name: &std::ffi::OsStr, cache: Option<usize>) -> Result<PathBuf> {
+fn receipt_folder(parent: &Path, name: &std::ffi::OsStr, cache: Option<&str>) -> Result<PathBuf> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
     let seq = NEXT.fetch_add(1, Ordering::Relaxed);
     let suffix = cache
-        .map(|index| format!("-appdata-{index}"))
+        .map(|tag| format!("-appdata-{tag}"))
         .unwrap_or_default();
     let folder = parent.join(format!(
         "{PREFIX}{now:x}-{:x}-{seq:x}{suffix}",
@@ -122,10 +124,10 @@ pub fn restore_destination(source: &Path) -> Result<PathBuf> {
         .file_name()
         .ok_or("Missing recovery folder name")?
         .to_string_lossy();
-    let target = if let Some((_, index)) = folder_name.rsplit_once("-appdata-") {
-        let index: usize = index.parse().map_err(|_| "Invalid cache recovery folder")?;
-        let (cache, _) = core::LOCAL_CACHE_FOLDERS
-            .get(index)
+    let target = if let Some((_, tag)) = folder_name.rsplit_once("-appdata-") {
+        let (cache, _, _) = core::LOCAL_CACHE_FOLDERS
+            .iter()
+            .find(|(_, _, known_tag)| *known_tag == tag)
             .ok_or("Invalid cache recovery folder")?;
         if core::key(parent) != core::key(&core::user_profile()?) {
             return Err("Cache recovery folder is outside the user profile".into());

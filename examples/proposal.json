@@ -1,5 +1,7 @@
 {
   "schemaVersion": 1,
+  "agent": "Example coding agent",
+  "purpose": "Rebuild local project dependencies",
   "entries": [
     {
       "workspace": "C:\\Work\\Example",

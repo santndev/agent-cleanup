@@ -32,6 +32,10 @@ fn safe_directory(path: &Path) -> core::Result<()> {
     Ok(())
 }
 fn app_directory() -> core::Result<PathBuf> {
+    #[cfg(test)]
+    let directory =
+        std::env::temp_dir().join(format!("agentcleanup-test-storage-{}", std::process::id()));
+    #[cfg(not(test))]
     let directory = core::local_app_data()?.join("WorkspaceCleanup");
     safe_directory(&directory)?;
     Ok(directory)

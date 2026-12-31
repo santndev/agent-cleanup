@@ -6,9 +6,15 @@ AgentCleanup is a local Windows GUI for human-approved cleanup by AI coding agen
 
 Copy this prompt into your coding agent while your workspace is open:
 
-> Clean up this workspace with AgentCleanup: https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. If needed, obtain the official release, analyze the workspace read-only, and open the verified app with a proposal for me to review and confirm.
+> Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.
 
 For a different workspace, replace "this workspace" with its absolute path. The user can also specify multiple workspaces or explicitly request the supported LocalAppData developer caches.
+
+## Edition and handoff
+
+The Store edition is workspace-only. Only propose external caches on an explicit request with a verified portable installation. If the edition is unclear, omit those caches and explain why. Never silently switch editions. For an installed Store app, check the AgentCleanup.exe execution alias belongs to the installed santndev.WorkspaceCleanup package. Do not run executables found in a project by name alone.
+
+Include optional top-level `agent` (your actual name, up to 64 characters) and `purpose` (the requested goal, up to 180 characters). Supply a concrete `reason` per entry. Do not claim that an agent-provided risk label authorizes selection. Older builds ignore the extra fields. If there are no justified candidates, report the scope and stop.
 
 ## Workflow
 
@@ -26,7 +32,7 @@ For a different workspace, replace "this workspace" with its absolute path. The 
 
    Alternatively use the bundled [Open-WorkspaceCleanup.ps1](adapter/Open-WorkspaceCleanup.ps1).
 
-8. Report the candidate count, observed logical size (when available), and where the user can review the list. The user interacts with the app to review and confirm any deletion. The agent must not click destructive confirmation controls, execute shell deletion, or create proposals to circumvent a denied action.
+8. Explain that the user can choose Recoverable, Review selected and Confirm Delete, then Restore retained (or Restore retained item in the report) and Confirm restore. Permanent deletion cannot be restored. Report the candidate count, observed logical size (when available), and where the user can review the list. The user interacts with the app to review and confirm any deletion. The agent must not click destructive confirmation controls, execute shell deletion, or create proposals to circumvent a denied action.
 
 ## Supported environment and trust
 

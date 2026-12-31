@@ -163,11 +163,28 @@ jobs:
             & $sign sign /fd SHA256 /sha1 $cert.Thumbprint dist/AgentCleanup-app-signed.msix
             if ($LASTEXITCODE -ne 0) { throw 'Signing failed' }
             Add-AppxPackage -Path (Resolve-Path dist/AgentCleanup-app-signed.msix).Path
-            $app = Start-Process -FilePath $alias -PassThru
-            Start-Sleep -Seconds 4
-            $app.Refresh()
-            if ($app.HasExited) { throw "Packaged application exited immediately: $($app.ExitCode)" }
-            Write-Output 'Packaged AgentCleanup process is running'
+            $root = Join-Path $env:USERPROFILE ("Agent review " + [guid]::NewGuid())
+            New-Item -ItemType Directory -Path $root | Out-Null
+            $proposal = Join-Path $root 'agent proposal.json'
+            $items = foreach ($name in 'alpha.txt','beta.txt') {
+              $path = Join-Path $root $name
+              Set-Content -LiteralPath $path -Value 'preserve'
+              @{ workspace=$root; path=$path; reason='Manual review fixture' }
+            }
+            @{schemaVersion=1; agent='CI'; purpose='Check handoff'; entries=$items} |
+              ConvertTo-Json -Depth 4 | Set-Content -LiteralPath $proposal -Encoding UTF8
+            $app = Start-Process -FilePath $alias -ArgumentList ('"' + $proposal + '"') -PassThru
+            for ($n=0; $n -lt 60; $n++) {
+              Start-Sleep -Milliseconds 500
+              $app.Refresh()
+              if ($app.HasExited) { throw "App exited: $($app.ExitCode)" }
+              if ($app.MainWindowTitle -eq 'AgentCleanup | Proposal | 2 items') { break }
+            }
+            if ($app.MainWindowTitle -ne 'AgentCleanup | Proposal | 2 items') { throw "Proposal not loaded: $($app.MainWindowTitle)" }
+            foreach ($item in $items) {
+              if ((Get-Content -LiteralPath $item.path) -ne 'preserve') { throw 'Unexpected mutation before review' }
+            }
+            Write-Output 'Packaged app loaded two proposal entries without changing files'
             if (!$app.CloseMainWindow()) { $app.Kill() }
           } finally {
             Get-AppxPackage -Name 'santndev.WorkspaceCleanup' | Remove-AppxPackage -ErrorAction SilentlyContinue

@@ -5,6 +5,8 @@
   "required": ["schemaVersion", "entries"],
   "properties": {
     "schemaVersion": {"const": 1},
+    "agent": {"type": "string", "maxLength": 64},
+    "purpose": {"type": "string", "maxLength": 180},
     "managedBy": {"type": "string"},
     "entries": {
       "type": "array",

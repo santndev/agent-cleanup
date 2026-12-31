@@ -18,12 +18,22 @@ with NTFS safeguards and recovery. Free, open source, and built with Rust and eg
 
 Give your local Windows coding agent this single prompt:
 
-> Clean up this workspace with AgentCleanup: https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Download the official release if needed, analyze read-only, and open a proposal for my review and confirmation.
+> Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.
 
 See the [AI Quickstart](AI-QUICKSTART.md) and [agent-readable index](llms.txt).
 No model-specific plugin or account is required.
 
-## Get started
+## From proposal to recovery
+
+In the development build, **Copy prompt for my coding agent** copies the prompt above. Paste it into a coding agent with local Windows access. The agent provides a name, purpose and reasons. These are unverified claims. AgentCleanup independently checks the actual paths, Git status and filesystem before it recommends any selection.
+
+1. Check the workspace, reasons and blocked items. Open **Review selected** to inspect the exact paths. Cancel to change the selection.
+2. Keep **Recoverable** selected and choose **Confirm Delete** only if you agree. Retained files still use disk space. Permanent deletion cannot be undone.
+3. Choose **Restore retained**, select the original path and check the destination. **Confirm restore** will not overwrite new files. Older builds offer **Restore retained item** in the report or the file and folder pickers.
+
+The Microsoft Store submission is pending review. It supports workspace cleanup only. The portable edition also supports four LocalAppData caches. The new proposal summary and recovery menu are in source and are not part of the pending submission or the previous beta.
+
+## Get started with the portable beta
 
 1. Download **AgentCleanup-windows-x64.zip** from Releases, extract it and verify the SHA-256 checksum.
 2. Open AgentCleanup.exe, then **Choose workspace**, **Local caches**, or **Import JSON**.
@@ -47,7 +57,7 @@ warning.
   A 10,000-file generated fixture on the release-validation Windows 11 machine
   took about 1.55 seconds for the scan and the test process peaked at 16.2 MiB.
   Actual performance depends on disk, path depth and Git repositories.
-- Supported LocalAppData developer caches are the exact Go, npm, pip and Node
+- Portable only. Supported LocalAppData developer caches are the exact Go, npm, pip and Node
   compile-cache directories.
 - Git tracked files, protected roots, hard links, reparse points, offline
   placeholders, unsupported volumes and ambiguous paths are blocked.

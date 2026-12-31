@@ -502,8 +502,11 @@ impl App {
             .cloned();
         thread::spawn(move || {
             let result = recycle::restore_reviewed(&review).map(|path| {
-                let updated =
-                    entry.map(|entry| core::inspect(&entry.workspace, &path, entry.reason));
+                let updated = entry.map(|entry| {
+                    let mut updated = core::inspect(&entry.workspace, &path, entry.reason);
+                    updated.proposal = entry.proposal;
+                    updated
+                });
                 (path, updated)
             });
             let _ = tx.send(Message::Restored(result));
@@ -823,6 +826,84 @@ impl App {
                 }
             });
     }
+    fn show_handoff(&mut self, ui: &mut egui::Ui, idle: bool) {
+        let mut restore = None;
+        if self
+            .outcomes
+            .values()
+            .any(|o| matches!(o, ItemOutcome::Retained(_)))
+        {
+            ui.horizontal(|ui| {
+                ui.colored_label(success_color(ui), "Recovery available");
+                ui.add_enabled_ui(idle, |ui| {
+                    ui.menu_button("Restore retained", |ui| {
+                        egui::ScrollArea::vertical()
+                            .max_height(230.)
+                            .show(ui, |ui| {
+                                for (original, outcome) in &self.outcomes {
+                                    if let ItemOutcome::Retained(path) = outcome {
+                                        if ui.button(original.display().to_string()).clicked() {
+                                            restore = Some(path.clone());
+                                            ui.close_menu();
+                                        }
+                                    }
+                                }
+                            });
+                    });
+                });
+                ui.small("Choose an item to review its destination before restoring.");
+            });
+        }
+        if let Some(path) = restore {
+            self.prepare_restore(path);
+        }
+        if self.entries.is_empty() || self.manifests.is_empty() {
+            return;
+        }
+        let blocked = self.entries.iter().filter(|e| e.error.is_some()).count();
+        let verified = self
+            .entries
+            .iter()
+            .filter(|e| e.recommended && e.error.is_none())
+            .count();
+        let manual = self.entries.len() - verified - blocked;
+        let scope = if self.manifests.len() == 1 && self.roots.is_empty() {
+            self.entries
+                .iter()
+                .find_map(|e| e.proposal.as_deref())
+                .cloned()
+                .unwrap_or_default()
+        } else {
+            format!(
+                "{} proposals and {} workspace scans",
+                self.manifests.len(),
+                self.roots.len()
+            )
+        };
+        egui::Frame::new()
+            .fill(ui.visuals().faint_bg_color)
+            .corner_radius(7.)
+            .inner_margin(10)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.strong("Proposal");
+                    ui.add(egui::Label::new(&scope).truncate())
+                        .on_hover_text(&scope);
+                });
+                ui.horizontal_wrapped(|ui| {
+                    ui.small("App checks");
+                    ui.colored_label(success_color(ui), format!("{verified} recognized"));
+                    ui.separator();
+                    ui.label(format!("{manual} need manual review"));
+                    ui.separator();
+                    ui.colored_label(ui.visuals().error_fg_color, format!("{blocked} blocked"));
+                    ui.separator();
+                    ui.small("Agent name and reasons are self-reported.");
+                });
+            });
+        ui.add_space(6.);
+    }
     fn show_table(&mut self, ui: &mut egui::Ui, idle: bool) {
         let filter = self.filter.to_lowercase();
         let visible: Vec<usize> = self
@@ -842,15 +923,19 @@ impl App {
         if visible.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() * 0.17).min(50.));
+                if idle && self.manifests.is_empty() && self.roots.is_empty() && ui.button("Copy prompt for my coding agent").clicked() {
+                    ui.ctx().copy_text("Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.".into());
+                    self.status = "Prompt copied. Paste it into your coding agent.".into();
+                }
                 ui.heading(if self.entries.is_empty() {
-                    "No items to review"
+                    "Review a cleanup proposal"
                 } else {
                     "No matching items"
                 });
                 ui.label(
                     egui::RichText::new(if self.entries.is_empty() {
                         if self.roots.is_empty() && self.manifests.is_empty() {
-                            "Choose a workspace or import a proposal."
+                            "Ask your coding agent to prepare a proposal, or import a JSON file."
                         } else {
                             "No remaining items in the current list."
                         }
@@ -863,9 +948,15 @@ impl App {
             return;
         }
         let width = ui.available_width() - 12.;
-        let reason = (width * 0.20).clamp(135., 230.);
+        let reason = (width * 0.29).clamp(155., 400.);
         let columns = [26., (width - reason - 290.).max(220.), 92., reason, 120.];
-        let labels = ["", "File / folder", "Size / type", "Reason", "Status"];
+        let labels = [
+            "",
+            "File / folder",
+            "Size / type",
+            "Reason / assessment",
+            "Status",
+        ];
         egui::Frame::new()
             .fill(ui.visuals().faint_bg_color)
             .inner_margin(egui::Margin::symmetric(6, 3))
@@ -1082,6 +1173,9 @@ impl App {
                     ctx.copy_text(entry.path.display().to_string());
                 }
                 ui.strong("Reason");
+                if let Some(context) = &entry.proposal {
+                    ui.label(format!("Proposal / {context}"));
+                }
                 ui.label(&entry.reason);
                 ui.label(format!(
                     "{} · {}",
@@ -1104,7 +1198,7 @@ impl App {
         let mut cancel = false;
         let mut confirm = false;
         let manual = entries.iter().filter(|entry| !entry.recommended).count();
-        egui::Window::new("Review deletion")
+        egui::Window::new("Review selected items")
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .collapsible(false)
             .resizable(true)
@@ -1115,7 +1209,7 @@ impl App {
                 ui.label(if self.permanent {
                     "Permanent deletion"
                 } else {
-                    "Retain files and folders in recovery storage"
+                    "Recoverable / Use Restore retained after cleanup. Disk space stays in use."
                 });
                 ui.small(
                     "Estimated logical size. Actual free space is measured after the operation.",
@@ -1134,6 +1228,15 @@ impl App {
                                 },
                                 e.path.display()
                             ));
+                            if let Some(context) = &e.proposal {
+                                ui.small(format!("Proposal / {context}"));
+                                ui.label(
+                                    e.reason
+                                        .split_once(" | ")
+                                        .map_or(&*e.reason, |(_, reason)| reason),
+                                );
+                            }
+                            ui.separator();
                         }
                     });
                 if self.permanent {
@@ -1170,7 +1273,19 @@ impl App {
 }
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        self.render(ctx);
+    }
+}
+impl App {
+    fn render(&mut self, ctx: &egui::Context) {
+        let was_loading = self.rx.is_some();
         self.poll();
+        if was_loading && self.rx.is_none() && !self.manifests.is_empty() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
+                "AgentCleanup | Proposal | {} items",
+                self.entries.len()
+            )));
+        }
         let idle = self.rx.is_none() && self.review.is_none() && self.restore_review.is_none();
         if self.rx.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -1184,6 +1299,7 @@ impl eframe::App for App {
                     show_summary(ui, summary, &mut self.report_open);
                     ui.add_space(7.);
                 }
+                self.show_handoff(ui, idle);
                 self.show_table(ui, idle);
             });
         if self.report_open {
@@ -1309,6 +1425,7 @@ mod selection_tests {
         Entry {
             workspace: PathBuf::from("D:\\fixture"),
             path: PathBuf::from(format!("D:\\fixture\\{name}")),
+            proposal: None,
             reason: String::new(),
             git: "Unknown".into(),
             stamp: None,

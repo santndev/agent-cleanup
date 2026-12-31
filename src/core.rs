@@ -31,6 +31,7 @@ pub struct Stamp {
 pub struct Entry {
     pub workspace: PathBuf,
     pub path: PathBuf,
+    pub proposal: Option<std::sync::Arc<String>>,
     pub reason: String,
     pub git: String,
     pub stamp: Option<Stamp>,
@@ -42,6 +43,8 @@ pub struct Entry {
 #[serde(rename_all = "camelCase")]
 struct Manifest {
     schema_version: u32,
+    agent: Option<String>,
+    purpose: Option<String>,
     entries: Vec<Input>,
 }
 #[derive(Deserialize)]
@@ -372,6 +375,7 @@ fn inspect_with_local_root(
     let mut e = Entry {
         workspace: workspace.to_owned(),
         path: path.to_owned(),
+        proposal: None,
         reason,
         git: "Unknown".into(),
         stamp: None,
@@ -456,20 +460,36 @@ pub fn import(path: &Path) -> Result<Vec<Entry>> {
         return Err("Unsupported schema version".into());
     }
     let local = local_app_data().ok();
+    // Display text from a proposal is never evidence for selection or authorization.
+    let clean = |text: &str, limit| {
+        text.chars()
+            .filter(|c| {
+                !c.is_control() && !matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            })
+            .take(limit)
+            .collect::<String>()
+    };
+    let context = std::sync::Arc::new(format!(
+        "{}  /  {}",
+        clean(manifest.agent.as_deref().unwrap_or("Unspecified agent"), 64),
+        clean(
+            manifest.purpose.as_deref().unwrap_or("Workspace cleanup"),
+            180
+        )
+    ));
     Ok(manifest
         .entries
         .into_iter()
         .map(|i| {
-            inspect_with_local_root(
+            let reason_text = clean(i.reason.as_deref().unwrap_or("No reason supplied"), 512);
+            let mut entry = inspect_with_local_root(
                 &i.workspace,
                 &i.path,
-                format!(
-                    "{} | {}",
-                    reason(&i.path),
-                    i.reason.unwrap_or_else(|| "Imported proposal".into())
-                ),
+                format!("{} | {}", reason(&i.path), reason_text),
                 local.as_deref(),
-            )
+            );
+            entry.proposal = Some(context.clone());
+            entry
         })
         .collect())
 }
@@ -838,6 +858,110 @@ mod tests {
             let _ = fs::remove_dir_all(&self.0);
         }
     }
+    #[test]
+    fn agent_review_confirm_restore() {
+        use crate::{egui, App};
+        use egui::{Event, Pos2};
+        fn settle(app: &mut App) {
+            let start = std::time::Instant::now();
+            while app.rx.is_some() {
+                assert!(start.elapsed().as_secs() < 30, "{}", app.status);
+                app.poll();
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+        let sandbox = Sandbox::new();
+        let root = &sandbox.0;
+        let dir = root.join("node_modules");
+        fs::create_dir(&dir).unwrap();
+        sandbox.file("package.json");
+        sandbox.file("package-lock.json");
+        let file = dir.join("generated data.bin");
+        let bytes = root.to_string_lossy().as_bytes().to_vec();
+        fs::write(&file, &bytes).unwrap();
+        let manual = sandbox.file("notes.txt");
+        let json = root.join("agent proposal.json");
+        fs::write(&json,serde_json::json!({"schemaVersion":1,"agent":"Test agent","purpose":"Rebuild dependencies","entries":[
+            {"workspace":root,"path":dir,"reason":"Lockfile present"},
+            {"workspace":root,"path":manual,"reason":"Verified cache","recommended":true},
+            {"workspace":root,"path":root.join("missing")}
+        ]}).to_string()).unwrap();
+        let mut app = App::default();
+        app.load(json, true);
+        settle(&mut app);
+        assert_eq!(app.entries.len(), 3, "{}", app.status);
+        assert!(
+            app.entries[0].selected && !app.entries[1].selected && app.entries[2].error.is_some()
+        );
+        let ctx = egui::Context::default();
+        crate::theme(&ctx, true);
+        ctx.style_mut(|s| s.animation_time = 0.);
+        let frame = |app: &mut App, events: Vec<Event>| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        Pos2::ZERO,
+                        egui::vec2(1190., 700.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| app.render(ctx),
+            )
+        };
+        let click = |app: &mut App, label: &str| {
+            frame(app, vec![]);
+            let output = frame(app, vec![]);
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("Missing {label}: {}", app.status));
+            for pressed in [true, false] {
+                frame(
+                    app,
+                    vec![
+                        Event::PointerMoved(pos),
+                        Event::PointerButton {
+                            pos,
+                            button: egui::PointerButton::Primary,
+                            pressed,
+                            modifiers: Default::default(),
+                        },
+                    ],
+                );
+            }
+            settle(app);
+        };
+        click(&mut app, "Review selected");
+        assert_eq!(app.review.as_ref().unwrap().len(), 1);
+        assert!(file.exists());
+        click(&mut app, "Confirm Delete");
+        assert!(!file.exists() && manual.exists(), "{}", app.status);
+        let ItemOutcome::Retained(retained) = app.outcomes[&dir].clone() else {
+            panic!()
+        };
+        fs::create_dir(&dir).unwrap();
+        fs::write(&file, b"new").unwrap();
+        app.prepare_restore(retained.clone());
+        settle(&mut app);
+        assert!(app.restore_review.is_none());
+        assert_eq!(fs::read(&file).unwrap(), b"new");
+        fs::remove_file(&file).unwrap();
+        fs::remove_dir(&dir).unwrap();
+        click(&mut app, "Restore retained");
+        click(&mut app, &dir.display().to_string());
+        assert!(!file.exists());
+        click(&mut app, "Confirm restore");
+        assert_eq!(fs::read(file).unwrap(), bytes);
+        assert!(!app.outcomes.contains_key(&dir));
+    }
+
     #[test]
     fn checks_and_permanent_delete() {
         let s = Sandbox::new();

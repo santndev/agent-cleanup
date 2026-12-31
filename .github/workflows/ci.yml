@@ -175,8 +175,6 @@ jobs:
           $env:Path = "$env:MSYS2_ROOT\mingw64\bin;$env:Path"
           ./ops/Build-Release.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
-          cargo test --locked --release --jobs 2 --no-run
-          if ($LASTEXITCODE -ne 0) { throw 'Test executable build failed' }
           $test = Get-ChildItem target/release -Recurse -Filter 'agent_cleanup-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (!$test) { throw 'Missing test executable' }
           ./ops/Build-MSIX.ps1 -PackageName 'AgentCleanup.Validation' -Publisher 'CN=AgentCleanup Validation' -PublisherDisplayName 'AgentCleanup Validation' -PackageVersion '0.2.2.0' -UseDefaultVirtualization
@@ -219,14 +217,34 @@ jobs:
             $retained = $lines[1]
             if (Test-Path -LiteralPath $cache) { throw 'Original cache remains visible outside package' }
             if (!(Test-Path -LiteralPath (Join-Path $retained 'agentcleanup-fixture.txt'))) { throw 'Recovery is invisible outside package' }
+            Get-AppxPackage -Name 'AgentCleanup.Validation' | Remove-AppxPackage
+            if (!(Test-Path -LiteralPath (Join-Path $retained 'agentcleanup-fixture.txt'))) { throw 'Recovery was lost after package uninstall' }
+            Add-AppxPackage -Path (Resolve-Path dist/AgentCleanup-probe.msix).Path
             Remove-Item -LiteralPath $report
             $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'restore'
             $env:AGENTCLEANUP_MSIX_PROBE_SOURCE = $retained
+            New-Item -ItemType Directory -Path $cache | Out-Null
+            [IO.File]::WriteAllText((Join-Path $cache 'agentcleanup-fixture.txt'),'conflicting file')
+            $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+            if (!(Test-Path -LiteralPath $report)) { throw "Restore result missing, exit $($proc.ExitCode)" }
+            $lines = Get-Content -LiteralPath $report
+            Write-Output ($lines -join "`n")
+            if ($lines[0] -ne 'ERROR' -or [IO.File]::ReadAllText((Join-Path $cache 'agentcleanup-fixture.txt')) -ne 'conflicting file' -or !(Test-Path -LiteralPath (Join-Path $retained 'agentcleanup-fixture.txt'))) { throw 'Restore collision did not preserve both files' }
+            Remove-Item -LiteralPath (Join-Path $cache 'agentcleanup-fixture.txt')
+            Remove-Item -LiteralPath $cache
+            Remove-Item -LiteralPath $report
             $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
             if (!(Test-Path -LiteralPath $report)) { throw "Restore result missing, exit $($proc.ExitCode)" }
             $lines = Get-Content -LiteralPath $report
             Write-Output ($lines -join "`n")
             if ($lines[0] -ne 'OK' -or [IO.File]::ReadAllText((Join-Path $cache 'agentcleanup-fixture.txt')) -ne 'synthetic cache fixture') { throw 'Restore not visible outside package' }
+            Remove-Item -LiteralPath $report
+            $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'permanent'
+            $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+            if (!(Test-Path -LiteralPath $report)) { throw "Deletion result missing, exit $($proc.ExitCode)" }
+            $lines = Get-Content -LiteralPath $report
+            Write-Output ($lines -join "`n")
+            if ($lines[0] -ne 'OK' -or (Test-Path -LiteralPath $cache)) { throw 'Permanent deletion did not remove the real cache' }
           } finally {
             Get-AppxPackage -Name 'AgentCleanup.Validation' | Remove-AppxPackage -ErrorAction SilentlyContinue
             if ($cert) {

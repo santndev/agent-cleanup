@@ -1426,66 +1426,102 @@ impl App {
         let mut cancel = false;
         let mut confirm = false;
         let manual = entries.iter().filter(|entry| !entry.recommended).count();
+        let has_links = entries.iter().any(|e| {
+            e.stamp
+                .as_ref()
+                .is_some_and(|s| s.descendants.iter().any(|n| n.links > 1))
+        });
+        let checks = usize::from(self.permanent) + usize::from(manual > 0);
+        let list_height = (ctx.screen_rect().height()
+            - 310.
+            - checks as f32 * 36.
+            - if has_links { 28. } else { 0. })
+        .clamp(64., 310.);
         egui::Window::new("Review selected items")
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .collapsible(false)
             .resizable(false)
-            .default_width(620.)
-            .default_height(0.)
+            .auto_sized()
+            .frame(egui::Frame::window(&ctx.style()).inner_margin(12))
             .fade_in(false)
             .fade_out(false)
             .show(ctx, |ui| {
+                ui.set_width(620.);
                 let total = totals(entries).values().sum::<u64>();
-                ui.heading(format!("{} {} · {}", entries.len(), if entries.len()==1 {"item"} else {"items"}, size(total)));
-                egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(8).inner_margin(10).show(ui, |ui| {
-                    ui.set_min_width(ui.available_width());
-                    ui.colored_label(if self.permanent {ui.visuals().error_fg_color} else {success_color(ui)}, if self.permanent {"Permanent deletion"} else {"Recoverable cleanup"});
-                    ui.label(if self.permanent {"Selected files will be permanently removed."} else {"Retained files can be restored. Their disk space stays in use."});
+                ui.horizontal(|ui| {
+                    ui.heading(format!("{} {} selected", entries.len(), if entries.len() == 1 { "item" } else { "items" }));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        ui.label(egui::RichText::new(size(total)).strong().size(18.))
+                            .on_hover_text("Estimated logical size");
+                    });
                 });
-                ui.small("Estimated logical size. Actual free space is measured after cleanup.");
+                let accent = if self.permanent {ui.visuals().error_fg_color} else {success_color(ui)};
+                let risk_fill = match (self.permanent, ui.visuals().dark_mode) {
+                    (true, true) => egui::Color32::from_rgb(58, 32, 39),
+                    (true, false) => egui::Color32::from_rgb(255, 238, 239),
+                    (false, true) => egui::Color32::from_rgb(20, 47, 51),
+                    (false, false) => egui::Color32::from_rgb(231, 245, 242),
+                };
+                egui::Frame::new().fill(risk_fill).stroke(egui::Stroke::new(1_f32, accent.gamma_multiply(0.6)))
+                    .corner_radius(8).inner_margin(8).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.label(egui::RichText::new(if self.permanent {"Permanent deletion"} else {"Recoverable cleanup"}).strong().color(accent));
+                        ui.small(if self.permanent {
+                            "Selected files will be permanently removed. This action cannot be undone."
+                        } else {
+                            "Retained files can be restored. Their disk space stays in use."
+                        });
+                    });
+                ui.label(egui::RichText::new("Estimated logical size. Actual free space is measured after cleanup.").small().color(muted_color(ui)));
                 ui.separator();
-                egui::ScrollArea::vertical()
-                    .auto_shrink([false, true])
-                    .max_height((ctx.screen_rect().height() - 350.).clamp(62., 250.))
+                // Only the item list scrolls. The risk summary, acknowledgements and actions stay visible.
+                egui::ScrollArea::vertical().auto_shrink([false, true]).max_height(list_height)
                     .show(ui, |ui| {
-                        for e in entries {
+                        ui.spacing_mut().item_spacing.y = 4.;
+                        for (index, e) in entries.iter().enumerate() {
+                            if index > 0 { ui.separator(); }
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong(e.path.file_name().unwrap_or_default().to_string_lossy());
-                                ui.label(egui::RichText::new(if e.recommended {"Recognized cache"} else {"Manual review"}).small().color(if e.recommended {success_color(ui)} else {muted_color(ui)}));
-                                if let Some(stamp)=&e.stamp {ui.small(size(stamp.bytes));}
+                                if let Some(stamp) = &e.stamp {
+                                    ui.label(egui::RichText::new(size(stamp.bytes)).small().color(muted_color(ui)));
+                                }
                             });
                             ui.add(egui::Label::new(egui::RichText::new(e.path.display().to_string()).small().color(muted_color(ui))).wrap());
-                            if let Some((_, reason)) = e.reason.split_once(" | ") {
-                                ui.add(egui::Label::new(reason).wrap());
-                            } else { ui.add(egui::Label::new(&e.reason).wrap()); }
-                            ui.separator();
+                            ui.horizontal_wrapped(|ui| {
+                                let assessment = if e.recommended { "Recognized cache" } else { "Manual review" };
+                                ui.label(egui::RichText::new(assessment).small().strong().color(if e.recommended {success_color(ui)} else {ui.visuals().text_color()}));
+                                let reason = e.reason.split_once(" | ").map_or(e.reason.as_str(), |(_, reason)| reason);
+                                ui.add(egui::Label::new(egui::RichText::new(reason).small().color(muted_color(ui))).wrap());
+                            });
                         }
                     });
-                if entries.iter().any(|e| e.stamp.as_ref().is_some_and(|s|s.descendants.iter().any(|n| n.links>1))) {
-                    ui.label("All hard link names are inside their selected folder. Shared file data is counted once.");
+                if has_links {
+                    ui.small("All hard link names are inside their selected folder. Shared file data is counted once.");
                 }
-                if self.permanent {
-                    ui.checkbox(
-                        &mut self.acknowledge,
-                        "I understand these items will be permanently deleted.",
-                    );
-                }
-                if manual > 0 {
-                    ui.checkbox(
-                        &mut self.acknowledge_manual,
-                        if manual == 1 {"I have reviewed this manually selected item.".into()} else {format!("I have reviewed all {manual} manually selected items.")},
-                    );
+                if checks > 0 {
+                    ui.separator();
+                    egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(6).inner_margin(8).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        if self.permanent {
+                            ui.horizontal(|ui| { ui.add(egui::Checkbox::new(&mut self.acknowledge, "I understand these items will be permanently deleted.")); });
+                        }
+                        if manual > 0 {
+                            let label = if manual == 1 {"I have reviewed this manually selected item.".into()} else {format!("I have reviewed all {manual} manually selected items.")};
+                            ui.horizontal(|ui| {ui.add(egui::Checkbox::new(&mut self.acknowledge_manual, label));});
+                        }
+                    });
                 }
                 ui.separator();
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let enabled = (!self.permanent || self.acknowledge)
-                        && (manual == 0 || self.acknowledge_manual);
+                ui.horizontal(|ui| {
+                    let enabled = (!self.permanent || self.acknowledge) && (manual == 0 || self.acknowledge_manual);
                     let mut action = primary_button("Confirm Delete", enabled);
                     if self.permanent && enabled {
                         action = action.fill(egui::Color32::from_rgb(171, 55, 51));
                     }
+                    if !enabled {ui.label(egui::RichText::new("Complete the required confirmations.").small().color(muted_color(ui))); }
+                    let gap=(ui.available_width()-235.).max(0.);ui.add_space(gap);
+                    cancel = ui.add_sized([88., 34.], egui::Button::new("Cancel").corner_radius(6)).clicked();
                     confirm = ui.add_enabled(enabled, action).clicked();
-                    cancel = ui.button("Cancel").clicked();
                 });
             });
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || cancel {
@@ -1836,6 +1872,84 @@ mod selection_tests {
                     check(&output, label);
                 }
             }
+        }
+    }
+    #[test]
+    fn permanent_review_keeps_acknowledgments_and_actions_visible() {
+        for dark in [true, false] {
+            let ctx = egui::Context::default();
+            theme(&ctx, dark);
+            let mut app = App::default();
+            app.permanent = true;
+            app.review = Some(
+                (0..6)
+                    .map(|i| {
+                        let mut e = entry(&format!("disposable-long-path-file-{i}.png"), false);
+                        e.recommended = false;
+                        e
+                    })
+                    .collect(),
+            );
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(820., 480.));
+            let render = |app: &mut App, events: Vec<egui::Event>| {
+                ctx.run(
+                    egui::RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| app.render(ctx),
+                )
+            };
+            let position = |app: &mut App, label: &str| {
+                render(app, vec![]);
+                let output = render(app, vec![]);
+                let (clip, rect) = output
+                    .shapes
+                    .iter()
+                    .find_map(|shape| match &shape.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            Some((shape.clip_rect, t.visual_bounding_rect()))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("Missing {label}, dark={dark}"));
+                assert!(
+                    screen.expand(1.).contains_rect(rect) && clip.expand(1.).contains_rect(rect),
+                    "Clipped {label}, dark={dark}, rect={rect:?}, clip={clip:?}"
+                );
+                rect.center()
+            };
+            let click = |app: &mut App, label: &str| {
+                let pos = position(app, label);
+                for pressed in [true, false] {
+                    render(
+                        app,
+                        vec![
+                            egui::Event::PointerMoved(pos),
+                            egui::Event::PointerButton {
+                                pos,
+                                button: egui::PointerButton::Primary,
+                                pressed,
+                                modifiers: Default::default(),
+                            },
+                        ],
+                    );
+                }
+            };
+            click(&mut app, "Confirm Delete");
+            assert!(app.review.is_some() && app.rx.is_none());
+            click(
+                &mut app,
+                "I understand these items will be permanently deleted.",
+            );
+            assert!(app.acknowledge && !app.acknowledge_manual);
+            click(&mut app, "Confirm Delete");
+            assert!(app.review.is_some() && app.rx.is_none());
+            click(&mut app, "I have reviewed all 6 manually selected items.");
+            assert!(app.acknowledge && app.acknowledge_manual);
+            click(&mut app, "Cancel");
+            assert!(app.review.is_none() && app.rx.is_none());
         }
     }
     fn entry(name: &str, blocked: bool) -> Entry {

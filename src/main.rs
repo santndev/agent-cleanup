@@ -406,6 +406,10 @@ impl App {
                             Err(e) => format!("Operation complete. Could not save report: {e}"),
                         };
                         let summary = OperationReport::parse(&self.report);
+                        if summary.counts().1 > 0 {
+                            self.status =
+                                "Cleanup completed with errors. View report for details.".into();
+                        }
                         record_results(&mut self.entries, &mut self.outcomes, &summary);
                         self.summary = Some(summary);
                         for e in &mut self.entries {
@@ -650,7 +654,10 @@ impl App {
                         "Select All"
                     };
                     if ui
-                        .add_enabled(idle && eligible > 0, egui::Button::new(label))
+                        .add_enabled(
+                            idle && eligible > 0,
+                            egui::Button::new(label).min_size(egui::vec2(112., 0.)),
+                        )
                         .on_hover_text("Applies to all eligible items, including filtered rows")
                         .clicked()
                     {
@@ -897,7 +904,14 @@ impl App {
                     ui.separator();
                     ui.label(format!("{manual} need manual review"));
                     ui.separator();
-                    ui.colored_label(ui.visuals().error_fg_color, format!("{blocked} blocked"));
+                    ui.colored_label(
+                        if blocked == 0 {
+                            muted_color(ui)
+                        } else {
+                            ui.visuals().error_fg_color
+                        },
+                        format!("{blocked} blocked"),
+                    );
                     ui.separator();
                     ui.small("Agent name and reasons are self-reported.");
                 });
@@ -945,10 +959,10 @@ impl App {
                     ui.add(egui::Label::new(blocked.error.as_deref().unwrap_or_default()).wrap());
                 });
         }
-        if idle && visible.len() == 1 {
+        if visible.len() == 1 {
             let e = &self.entries[visible[0]];
-            if e.error.is_none() && !e.recommended && !e.selected {
-                ui.label("Manual review required. Check the box beside the item to enable Review selected.");
+            if e.error.is_none() && !e.recommended {
+                ui.label("Manual review required. Select the item, then review its exact scope.");
             }
         }
         if visible.is_empty() {

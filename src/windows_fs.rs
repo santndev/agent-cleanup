@@ -439,6 +439,29 @@ fn clone_directory(node: &Node, source: &File, destination: &Path) -> Result<(No
         FILE_SHARE_READ | FILE_SHARE_WRITE,
     )?;
     let copy = node_from_handle(destination, &guard)?;
+    // CreateDirectoryExW does not copy the indexing attribute.
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileBasicInfo, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED, FILE_BASIC_INFO,
+    };
+    if copy.attributes ^ node.attributes == FILE_ATTRIBUTE_NOT_CONTENT_INDEXED {
+        let mut basic: FILE_BASIC_INFO = unsafe { std::mem::zeroed() };
+        basic.FileAttributes = node.attributes;
+        if unsafe {
+            SetFileInformationByHandle(
+                guard.as_raw_handle(),
+                FileBasicInfo,
+                (&basic as *const FILE_BASIC_INFO).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        } == 0
+        {
+            return Err(format!(
+                "Directory indexing attribute could not be preserved: {}",
+                winerr()
+            ));
+        }
+    }
+    let copy = node_from_handle(destination, &guard)?;
     require_no_directory_streams(&guard)?;
     if DirectorySecurity::read(&guard)?.text()? != security.text()? {
         let acl_handle = open(
@@ -452,7 +475,7 @@ fn clone_directory(node: &Node, source: &File, destination: &Path) -> Result<(No
         || copy.attributes != node.attributes
         || DirectorySecurity::read(&guard)?.text()? != security.text()?
     {
-        return Err("Directory security could not be preserved".into());
+        return Err("Directory attributes or security could not be preserved".into());
     }
     Ok((copy, guard))
 }

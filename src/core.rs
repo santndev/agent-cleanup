@@ -947,6 +947,25 @@ mod tests {
             }
             settle(app);
         };
+        let position = |app: &mut App, label: &str| {
+            frame(app, vec![]);
+            frame(app, vec![])
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let before = position(&mut app, "Filters");
+        click(&mut app, "Select All");
+        assert_eq!(position(&mut app, "Filters"), before);
+        click(&mut app, "Unselect All");
+        assert_eq!(position(&mut app, "Filters"), before);
+        app.entries[0].selected = true;
         click(&mut app, "Review selected");
         assert_eq!(app.review.as_ref().unwrap().len(), 1);
         assert!(file.exists());
@@ -1498,6 +1517,15 @@ mod tests {
         let file = s.file("target/build.exe");
         let alias = root.join("debug/alias.exe");
         fs::hard_link(&file, &alias).unwrap();
+        use std::os::windows::ffi::OsStrExt;
+        let wide: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
+        use windows_sys::Win32::Storage::FileSystem::{
+            SetFileAttributesW, FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+        };
+        assert_ne!(
+            unsafe { SetFileAttributesW(wide.as_ptr(), FILE_ATTRIBUTE_NOT_CONTENT_INDEXED) },
+            0
+        );
         let id = windows_fs::snapshot(&file).unwrap().identity;
         let inspect_root = || inspect(&s.0, &root, String::new());
         let e = inspect_root();
@@ -1520,6 +1548,10 @@ mod tests {
         assert!(path.join("debug/alias.exe").exists() && !root.exists());
         fs::remove_file(outside).unwrap();
         crate::recycle::restore_reviewed(&crate::recycle::review_restore(&path).unwrap()).unwrap();
+        assert_ne!(
+            windows_fs::snapshot(&root).unwrap().attributes & FILE_ATTRIBUTE_NOT_CONTENT_INDEXED,
+            0
+        );
         for name in [&file, &alias] {
             let node = windows_fs::snapshot(name).unwrap();
             assert_eq!(node.identity, id);

@@ -989,6 +989,63 @@ mod tests {
                     unsafe { CoUninitialize() };
                     "Windows.Storage created test directory and file".to_owned()
                 }
+                "transaction" => {
+                    use std::io::Write;
+                    use std::os::windows::{ffi::OsStrExt, io::FromRawHandle};
+                    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+                    use windows_sys::Win32::Storage::FileSystem::{
+                        CommitTransaction, CreateFileTransactedW, CreateTransaction, CREATE_NEW,
+                        FILE_ATTRIBUTE_NORMAL, FILE_SHARE_READ,
+                    };
+                    let path = local.join("agentcleanup-txf-probe.txt");
+                    let name: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+                    unsafe {
+                        let transaction = CreateTransaction(
+                            std::ptr::null_mut(),
+                            std::ptr::null_mut(),
+                            0,
+                            0,
+                            0,
+                            0,
+                            std::ptr::null(),
+                        );
+                        assert_ne!(
+                            transaction,
+                            INVALID_HANDLE_VALUE,
+                            "{}",
+                            std::io::Error::last_os_error()
+                        );
+                        let handle = CreateFileTransactedW(
+                            name.as_ptr(),
+                            0x40000000,
+                            FILE_SHARE_READ,
+                            std::ptr::null(),
+                            CREATE_NEW,
+                            FILE_ATTRIBUTE_NORMAL,
+                            std::ptr::null_mut(),
+                            transaction,
+                            std::ptr::null(),
+                            std::ptr::null(),
+                        );
+                        assert_ne!(
+                            handle,
+                            INVALID_HANDLE_VALUE,
+                            "{}",
+                            std::io::Error::last_os_error()
+                        );
+                        let mut file = fs::File::from_raw_handle(handle);
+                        file.write_all(b"synthetic transaction fixture").unwrap();
+                        drop(file);
+                        assert_ne!(
+                            CommitTransaction(transaction),
+                            0,
+                            "{}",
+                            std::io::Error::last_os_error()
+                        );
+                        CloseHandle(transaction);
+                    }
+                    "Transactional NTFS created test file".to_owned()
+                }
                 "childidentity" => {
                     let child_report = result_path.with_extension("child.txt");
                     let executable = std::env::current_exe().unwrap();

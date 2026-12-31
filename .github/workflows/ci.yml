@@ -225,8 +225,19 @@ jobs:
             $lines = Get-Content -LiteralPath $report
             Write-Output ($lines -join "`n")
             if ($lines[0] -ne 'OK') { throw 'Windows.Storage operation failed' }
-            if (!(Test-Path -LiteralPath (Join-Path $winrtProbe 'fixture.txt'))) { throw 'Windows.Storage objects are invisible outside package' }
-            Write-Output 'Windows.Storage objects are visible outside package'
+            $winrtVisible = Test-Path -LiteralPath (Join-Path $winrtProbe 'fixture.txt')
+            Write-Output "Windows.Storage visible outside package: $winrtVisible"
+            Remove-Item -LiteralPath $report
+            $txfProbe = Join-Path $env:LOCALAPPDATA 'agentcleanup-txf-probe.txt'
+            if (Test-Path -LiteralPath $txfProbe) { throw 'Refusing to overwrite an existing transaction probe' }
+            $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'transaction'
+            $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+            if (!(Test-Path -LiteralPath $report)) { throw "Transaction result missing, exit $($proc.ExitCode)" }
+            $lines = Get-Content -LiteralPath $report
+            Write-Output ($lines -join "`n")
+            $txfVisible = $lines[0] -eq 'OK' -and (Test-Path -LiteralPath $txfProbe)
+            Write-Output "Transactional file visible outside package: $txfVisible"
+            if (!$winrtVisible -and !$txfVisible) { throw 'Neither Windows.Storage nor transactional writes produced visible AppData files' }
             Remove-Item -LiteralPath $report
             $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'childidentity'
             $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait

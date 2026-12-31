@@ -197,7 +197,13 @@ fn theme(ctx: &egui::Context, dark: bool) {
         Color32::from_rgb(166, 37, 42)
     };
     style.spacing.button_padding = Vec2::new(10., 5.);
-    style.spacing.interact_size.y = 30.;
+    style.spacing.interact_size.y = 34.;
+    style.visuals.widgets.inactive.corner_radius = egui::CornerRadius::same(3);
+    style.visuals.widgets.hovered.corner_radius = egui::CornerRadius::same(3);
+    style.visuals.widgets.active.corner_radius = egui::CornerRadius::same(3);
+    style.visuals.widgets.open.corner_radius = egui::CornerRadius::same(3);
+    style.visuals.widgets.open.bg_fill = style.visuals.window_fill;
+    style.visuals.widgets.open.weak_bg_fill = style.visuals.window_fill;
     for (text, points) in [
         (TextStyle::Heading, 20.),
         (TextStyle::Body, 14.),
@@ -356,7 +362,7 @@ impl App {
                                         );
                                         self.report = lines;
                                         self.summary = Some(summary);
-                                        self.status = "Last completed operation restored".into();
+                                        self.status = "Previous cleanup report loaded".into();
                                     }
                                 } else if let Some(summary) = &self.summary {
                                     record_results(&mut self.entries, &mut self.outcomes, summary);
@@ -492,7 +498,9 @@ fn primary_button(label: &str, enabled: bool) -> egui::Button<'_> {
     } else {
         text
     };
-    let mut button = egui::Button::new(text).min_size(egui::vec2(130., 34.));
+    let mut button = egui::Button::new(text)
+        .corner_radius(6)
+        .min_size(egui::vec2(130., 34.));
     if enabled {
         button = button.fill(egui::Color32::from_rgb(15, 112, 113));
     }
@@ -1031,7 +1039,7 @@ impl App {
         let width =
             ui.available_width() - ui.spacing().scroll.bar_width - 4. * ui.spacing().item_spacing.x;
         let reason = (width * 0.29).clamp(155., 400.);
-        let columns = [26., (width - reason - 238.).max(120.), 92., reason, 120.];
+        let columns = [40., (width - reason - 252.).max(120.), 92., reason, 120.];
         let labels = [
             "",
             "File / folder",
@@ -1099,20 +1107,23 @@ impl App {
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
                             ui.set_min_height(48.);
-                            ui.add_enabled_ui(idle && e.error.is_none(), |ui| {
-                                ui.add_sized(
-                                    [columns[0], 24.],
-                                    egui::Checkbox::without_text(&mut e.selected),
-                                )
-                                .widget_info(|| {
-                                    egui::WidgetInfo::selected(
-                                        egui::WidgetType::Checkbox,
-                                        idle && e.error.is_none(),
-                                        e.selected,
-                                        format!("Select {name}"),
-                                    )
-                                });
-                            });
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(columns[0], 36.),
+                                egui::Layout::centered_and_justified(egui::Direction::LeftToRight),
+                                |ui| {
+                                    ui.add_enabled_ui(idle && e.error.is_none(), |ui| {
+                                        ui.add(egui::Checkbox::without_text(&mut e.selected))
+                                            .widget_info(|| {
+                                                egui::WidgetInfo::selected(
+                                                    egui::WidgetType::Checkbox,
+                                                    idle && e.error.is_none(),
+                                                    e.selected,
+                                                    format!("Select {name}"),
+                                                )
+                                            });
+                                    });
+                                },
+                            );
                             table_cell(ui, columns[1], 36., |ui| {
                                 let response = ui
                                     .add(
@@ -1319,40 +1330,34 @@ impl App {
         egui::Window::new("Review selected items")
             .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
             .collapsible(false)
-            .resizable(true)
+            .resizable(false)
             .default_width(620.)
+            .default_height(0.)
+            .fade_in(false)
+            .fade_out(false)
             .show(ctx, |ui| {
                 let total = totals(entries).values().sum::<u64>();
-                ui.heading(format!("{} items · {}", entries.len(), size(total)));
+                ui.heading(format!("{} {} · {}", entries.len(), if entries.len()==1 {"item"} else {"items"}, size(total)));
                 egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(8).inner_margin(10).show(ui, |ui| {
+                    ui.set_min_width(ui.available_width());
                     ui.strong(if self.permanent {"Permanent deletion"} else {"Recoverable cleanup"});
                     ui.label(if self.permanent {"Selected files will be permanently removed."} else {"Retained files can be restored. Their disk space stays in use."});
                 });
-                ui.small(
-                    "Estimated logical size. Actual free space is measured after the operation.",
-                );
+                ui.small("Estimated logical size. Actual free space is measured after cleanup.");
                 ui.separator();
                 egui::ScrollArea::vertical()
-                    .max_height((ctx.screen_rect().height() * 0.42).max(100.))
+                    .auto_shrink([false, true])
+                    .max_height((ctx.screen_rect().height() * 0.36).max(80.))
                     .show(ui, |ui| {
                         for e in entries {
-                            ui.label(format!(
-                                "{}  {}",
-                                if e.recommended {
-                                    "[Recognized cache]"
-                                } else {
-                                    "[Manual review]"
-                                },
-                                e.path.display()
-                            ));
-                            if let Some(context) = &e.proposal {
-                                ui.small(format!("Proposal / {context}"));
-                                ui.label(
-                                    e.reason
-                                        .split_once(" | ")
-                                        .map_or(&*e.reason, |(_, reason)| reason),
-                                );
-                            }
+                            ui.horizontal_wrapped(|ui| {
+                                ui.strong(e.path.file_name().unwrap_or_default().to_string_lossy());
+                                ui.label(egui::RichText::new(if e.recommended {"Recognized cache"} else {"Manual review"}).small().color(if e.recommended {success_color(ui)} else {muted_color(ui)}));
+                            });
+                            ui.add(egui::Label::new(egui::RichText::new(e.path.display().to_string()).small().color(muted_color(ui))).wrap());
+                            if let Some((_, reason)) = e.reason.split_once(" | ") {
+                                ui.add(egui::Label::new(reason).wrap());
+                            } else { ui.add(egui::Label::new(&e.reason).wrap()); }
                             ui.separator();
                         }
                     });
@@ -1368,7 +1373,7 @@ impl App {
                 if manual > 0 {
                     ui.checkbox(
                         &mut self.acknowledge_manual,
-                        format!("I have reviewed all {manual} manually selected items."),
+                        if manual == 1 {"I have reviewed this manually selected item.".into()} else {format!("I have reviewed all {manual} manually selected items.")},
                     );
                 }
                 ui.separator();
@@ -1430,36 +1435,101 @@ impl App {
             let mut open = self.report_open;
             egui::Window::new("Last operation report")
                 .open(&mut open)
+                .collapsible(false)
                 .default_width(700.)
+                .default_height((ctx.screen_rect().height() * 0.62).clamp(240., 430.))
+                .fade_in(false)
+                .fade_out(false)
                 .show(ctx, |ui| {
-                    if ui.button("Copy report").clicked() {
-                        ctx.copy_text(self.report.join("\n"));
+                    let summary = OperationReport::parse(&self.report);
+                    ui.horizontal_wrapped(|ui| {
+                        let (deleted, failed, skipped) = summary.counts();
+                        let retained = summary
+                            .items
+                            .values()
+                            .filter(|o| matches!(o, ItemOutcome::Retained(_)))
+                            .count();
+                        ui.strong(format!("{deleted} deleted  /  {retained} retained"));
+                        if failed > 0 {
+                            ui.colored_label(
+                                ui.visuals().error_fg_color,
+                                format!("{failed} errors"),
+                            );
+                        }
+                        if skipped > 0 {
+                            ui.label(format!("{skipped} skipped"));
+                        }
+                        if ui.button("Copy report").clicked() {
+                            ctx.copy_text(self.report.join("\n"));
+                        }
+                    });
+                    for (drive, before) in &summary.before {
+                        let after = summary.after.get(drive).copied().flatten();
+                        ui.small(format!(
+                            "{drive} free space   {}  →  {}",
+                            before.map(size).unwrap_or_else(|| "Unavailable".into()),
+                            after.map(size).unwrap_or_else(|| "Unavailable".into())
+                        ));
                     }
+                    ui.separator();
                     egui::ScrollArea::vertical()
-                        .max_height(360.)
+                        .auto_shrink([false, true])
+                        .max_height((ctx.screen_rect().height() * 0.55).max(120.))
                         .show(ui, |ui| {
-                            for line in &self.report {
-                                ui.add(egui::Label::new(line).wrap());
-                                ui.separator();
-                                let recovery = line.rsplit_once(" | ").and_then(|(status, _)| {
-                                    status.strip_prefix("Retained: ").or_else(|| {
-                                        status
-                                            .rsplit_once("; recovery location: ")
-                                            .map(|(_, path)| path)
-                                    })
-                                });
-                                if let Some(path) = recovery {
-                                    let path = PathBuf::from(path);
-                                    if ui
-                                        .add_enabled(
-                                            idle && path.exists(),
-                                            egui::Button::new("Restore retained item"),
-                                        )
-                                        .clicked()
-                                    {
-                                        restore = Some(path);
+                            for (path, outcome) in &summary.items {
+                                let (label, recovery, message) = match outcome {
+                                    ItemOutcome::Deleted => ("Deleted", None, None),
+                                    ItemOutcome::Retained(path) => {
+                                        ("Retained", Some(path.clone()), None)
                                     }
+                                    ItemOutcome::Failed(error) => (
+                                        "Error",
+                                        error
+                                            .rsplit_once("; recovery location: ")
+                                            .map(|(_, location)| PathBuf::from(location)),
+                                        Some(error.as_str()),
+                                    ),
+                                    ItemOutcome::Skipped(error) => {
+                                        ("Skipped", None, Some(error.as_str()))
+                                    }
+                                };
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.strong(
+                                        path.file_name().unwrap_or_default().to_string_lossy(),
+                                    );
+                                    ui.colored_label(status_color(ui, label), label);
+                                    if let Some(recovery) = &recovery {
+                                        if ui
+                                            .add_enabled(
+                                                idle && recovery.exists(),
+                                                egui::Button::new("Restore retained item"),
+                                            )
+                                            .clicked()
+                                        {
+                                            restore = Some(recovery.clone());
+                                        }
+                                    }
+                                });
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(path.display().to_string())
+                                            .small()
+                                            .color(muted_color(ui)),
+                                    )
+                                    .wrap(),
+                                );
+                                if let Some(message) = message {
+                                    ui.add(egui::Label::new(message).wrap());
                                 }
+                                if let Some(recovery) = recovery {
+                                    ui.collapsing("Recovery location", |ui| {
+                                        ui.label(recovery.display().to_string());
+                                    });
+                                }
+                                ui.separator();
+                            }
+                            if summary.items.is_empty() {
+                                ui.label("No item results recorded.");
                             }
                         });
                 });

@@ -86,7 +86,7 @@ pub fn recycle(
         let ancestors = windows_fs::ancestors(&destination)?;
         let _pins = windows_fs::pin_ancestors(&ancestors)?;
         if root.directory {
-            windows_fs::move_tree(expected, source, &destination, &[], precheck)
+            windows_fs::move_tree(expected, source, &destination, &[], precheck, None)
         } else {
             windows_fs::move_file(root, &destination, precheck)
         }
@@ -204,6 +204,11 @@ pub fn restore_reviewed(review: &RestoreReview) -> Result<PathBuf> {
     let _destination = windows_fs::pin_ancestors(&review.destination_anchors)?;
     let folder = receipt_root(&review.source)?;
     let receipt = windows_fs::snapshot(folder)?;
+    let physical_staging = folder
+        .file_name()
+        .and_then(|name| name.to_str())
+        .filter(|name| name.contains("-appdata-"))
+        .map(|_| folder);
     let validate = || {
         if windows_fs::tree_snapshot(&review.source)? != review.nodes {
             return Err("Recovery contents changed after review".into());
@@ -211,7 +216,11 @@ pub fn restore_reviewed(review: &RestoreReview) -> Result<PathBuf> {
         Ok(())
     };
     if review.nodes.len() == 1 && !review.nodes[0].directory {
-        windows_fs::move_file(&review.nodes[0], &review.destination, validate)?;
+        if physical_staging.is_some() {
+            windows_fs::move_file_physical(&review.nodes[0], &review.destination, validate)?;
+        } else {
+            windows_fs::move_file(&review.nodes[0], &review.destination, validate)?;
+        }
     } else {
         windows_fs::move_tree(
             &review.nodes,
@@ -219,6 +228,7 @@ pub fn restore_reviewed(review: &RestoreReview) -> Result<PathBuf> {
             &review.destination,
             &review.existing,
             validate,
+            physical_staging,
         )?;
     }
     drop(_source);

@@ -269,6 +269,7 @@ jobs:
               $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
               if (!(Test-Path -LiteralPath $report)) { throw "Retain result missing for $relative" }
               $lines = Get-Content -LiteralPath $report
+              Write-Output ($lines -join "`n")
               if ($lines[0] -ne 'OK') { throw "Retain failed for $relative : $($lines -join ' ')" }
               $retained = $lines[1]
               if ((Test-Path -LiteralPath $cache) -or !(Test-Path -LiteralPath (Join-Path $retained 'agentcleanup-fixture.txt'))) { throw "Retain not visible for $relative" }
@@ -278,12 +279,14 @@ jobs:
               $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
               if (!(Test-Path -LiteralPath $report)) { throw "Restore result missing for $relative" }
               $lines = Get-Content -LiteralPath $report
+              Write-Output ($lines -join "`n")
               if ($lines[0] -ne 'OK' -or [IO.File]::ReadAllText((Join-Path $cache 'agentcleanup-fixture.txt')) -ne 'synthetic cache fixture') { throw "Restore failed for $relative" }
               Remove-Item -LiteralPath $report
               $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'permanent'
               $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
               if (!(Test-Path -LiteralPath $report)) { throw "Deletion result missing for $relative" }
               $lines = Get-Content -LiteralPath $report
+              Write-Output ($lines -join "`n")
               if ($lines[0] -ne 'OK' -or (Test-Path -LiteralPath $cache)) { throw "Deletion failed for $relative" }
               Write-Output "Retain, restore, permanent deletion passed for $relative"
             }

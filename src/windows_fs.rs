@@ -13,14 +13,14 @@ use std::{
 use windows_sys::Win32::Storage::FileSystem::{
     CommitTransaction, CreateDirectoryExW, CreateFileTransactedW, CreateTransaction,
     FileDispositionInfo, FileIdInfo, FileRenameInfo, FileStreamInfo, GetDriveTypeW,
-    GetFileInformationByHandle, GetFileInformationByHandleEx, GetVolumeInformationW,
-    RollbackTransaction, SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE,
-    FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS,
-    FILE_ATTRIBUTE_RECALL_ON_OPEN, FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO,
-    FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES,
-    FILE_READ_DATA, FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
-    FILE_STREAM_INFO, FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, OPEN_EXISTING, READ_CONTROL,
-    WRITE_DAC,
+    GetFileInformationByHandle, GetFileInformationByHandleEx, GetFinalPathNameByHandleW,
+    GetVolumeInformationW, RollbackTransaction, SetFileInformationByHandle,
+    BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_OFFLINE, FILE_ATTRIBUTE_READONLY,
+    FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS, FILE_ATTRIBUTE_RECALL_ON_OPEN,
+    FILE_ATTRIBUTE_REPARSE_POINT, FILE_DISPOSITION_INFO, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO, FILE_READ_ATTRIBUTES, FILE_READ_DATA,
+    FILE_RENAME_INFO, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_STREAM_INFO,
+    FILE_WRITE_ATTRIBUTES, FILE_WRITE_DATA, OPEN_EXISTING, READ_CONTROL, WRITE_DAC,
 };
 
 use windows_sys::Win32::{
@@ -348,22 +348,10 @@ fn open_confirmed(node: &Node, write_sharing: bool) -> Result<File> {
 }
 /// Rename the already verified file, without replacing an existing destination.
 /// Both source and destination ancestors are held by the caller.
-pub fn move_file(
-    node: &Node,
-    destination: &Path,
-    before_move: impl FnOnce() -> Result<()>,
-) -> Result<()> {
-    if node.directory {
-        return Err("Recoverable moves support files only".into());
-    }
-    validate_path(destination)?;
-    validate_volume(destination)?;
-    let file = open_confirmed(node, false)?;
-    before_move()?;
+fn rename_handle(file: &File, destination: &Path) -> Result<()> {
     let name: Vec<u16> = destination.as_os_str().encode_wide().collect();
     let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
     let length = offset + (name.len() + 1) * std::mem::size_of::<u16>();
-    // Allocate aligned storage for the variable-length Windows structure.
     let mut buffer = vec![0usize; length.div_ceil(std::mem::size_of::<usize>())];
     let info = buffer.as_mut_ptr().cast::<FILE_RENAME_INFO>();
     unsafe {
@@ -377,6 +365,67 @@ pub fn move_file(
         ) == 0
         {
             return Err(winerr());
+        }
+    }
+    Ok(())
+}
+
+fn require_real_path(file: &File, expected: &Path) -> Result<()> {
+    let mut name = vec![0u16; 32768];
+    let length = unsafe {
+        GetFinalPathNameByHandleW(
+            file.as_raw_handle(),
+            name.as_mut_ptr(),
+            name.len() as u32,
+            0,
+        )
+    } as usize;
+    if length == 0 || length >= name.len() {
+        return Err("Cannot verify the physical destination path".into());
+    }
+    let path = String::from_utf16_lossy(&name[..length]);
+    let actual = path.strip_prefix(r"\\?\").unwrap_or(&path);
+    if !actual
+        .trim_end_matches('\\')
+        .eq_ignore_ascii_case(expected.to_string_lossy().trim_end_matches('\\'))
+    {
+        return Err(format!("Destination was redirected to {actual}"));
+    }
+    Ok(())
+}
+
+pub fn move_file(
+    node: &Node,
+    destination: &Path,
+    before_move: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    move_file_inner(node, destination, before_move, false)
+}
+pub fn move_file_physical(
+    node: &Node,
+    destination: &Path,
+    before_move: impl FnOnce() -> Result<()>,
+) -> Result<()> {
+    move_file_inner(node, destination, before_move, true)
+}
+fn move_file_inner(
+    node: &Node,
+    destination: &Path,
+    before_move: impl FnOnce() -> Result<()>,
+    require_physical: bool,
+) -> Result<()> {
+    if node.directory {
+        return Err("Recoverable moves support files only".into());
+    }
+    validate_path(destination)?;
+    validate_volume(destination)?;
+    let file = open_confirmed(node, false)?;
+    before_move()?;
+    rename_handle(&file, destination)?;
+    if require_physical {
+        if let Err(error) = require_real_path(&file, destination) {
+            let rollback = rename_handle(&file, &node.path);
+            return Err(format!("{error}; rollback: {rollback:?}"));
         }
     }
     // Verify the destination while the source identity handle still prevents replacement.
@@ -413,7 +462,12 @@ fn require_no_directory_streams(file: &File) -> Result<()> {
     }
     Ok(())
 }
-fn clone_directory(node: &Node, source: &File, destination: &Path) -> Result<(Node, File)> {
+fn clone_directory(
+    node: &Node,
+    source: &File,
+    destination: &Path,
+    allow_rename: bool,
+) -> Result<(Node, File)> {
     require_no_directory_streams(source)?;
     let security = DirectorySecurity::read(source)?;
     let attributes = SECURITY_ATTRIBUTES {
@@ -428,7 +482,11 @@ fn clone_directory(node: &Node, source: &File, destination: &Path) -> Result<(No
     }
     let guard = open(
         destination,
-        FILE_READ_ATTRIBUTES | FILE_READ_DATA | FILE_WRITE_ATTRIBUTES | READ_CONTROL,
+        FILE_READ_ATTRIBUTES
+            | FILE_READ_DATA
+            | FILE_WRITE_ATTRIBUTES
+            | READ_CONTROL
+            | if allow_rename { DELETE } else { 0 },
         FILE_SHARE_READ | FILE_SHARE_WRITE,
     )?;
     let copy = node_from_handle(destination, &guard)?;
@@ -437,7 +495,7 @@ fn clone_directory(node: &Node, source: &File, destination: &Path) -> Result<(No
         let acl_handle = open(
             destination,
             WRITE_DAC | READ_CONTROL,
-            FILE_SHARE_READ | FILE_SHARE_WRITE,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | if allow_rename { FILE_SHARE_DELETE } else { 0 },
         )?;
         security.apply_dacl(&acl_handle)?;
     }
@@ -484,6 +542,7 @@ pub fn move_tree(
     destination: &Path,
     existing: &[Node],
     validate: impl FnOnce() -> Result<()>,
+    physical_staging: Option<&Path>,
 ) -> Result<()> {
     let mut order: Vec<_> = nodes.iter().collect();
     order.sort_by_key(|node| node.path.components().count());
@@ -544,14 +603,35 @@ pub fn move_tree(
             }
             mirrors.push((current, mirror, false));
         } else {
-            let (copy, mirror) = clone_directory(node, guard, &target)
-                .map_err(|e| format!("Copy directory {}: {e}", node.path.display()))?;
+            let staged = physical_staging.map(|parent| {
+                static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+                let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                parent.join(format!(
+                    ".agentcleanup-dir-{}-{sequence}",
+                    std::process::id()
+                ))
+            });
+            let (mut copy, mirror) = clone_directory(
+                node,
+                guard,
+                staged.as_deref().unwrap_or(&target),
+                staged.is_some(),
+            )
+            .map_err(|e| format!("Copy directory {}: {e}", node.path.display()))?;
+            if let Some(stage) = staged {
+                rename_handle(&mirror, &target)?;
+                if let Err(error) = require_real_path(&mirror, &target) {
+                    let rollback = rename_handle(&mirror, &stage);
+                    return Err(format!("{error}; rollback: {rollback:?}"));
+                }
+                copy = node_from_handle(&target, &mirror)?;
+            }
             mirrors.push((copy, mirror, true));
         }
     }
     for node in order.iter().filter(|node| !node.directory) {
         let target = destination.join(node.path.strip_prefix(source).map_err(error)?);
-        move_file(node, &target, || Ok(()))
+        move_file_inner(node, &target, || Ok(()), physical_staging.is_some())
             .map_err(|e| format!("Move file {}: {e}", node.path.display()))?;
     }
     // Copy original directory timestamps after populating the mirrors. Keep all

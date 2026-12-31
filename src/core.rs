@@ -800,6 +800,77 @@ mod tests {
     use super::*;
     use std::os::windows::fs::FileTimesExt;
 
+    fn start_breakaway_relay(executable: &Path) -> Result<()> {
+        use std::os::windows::ffi::OsStrExt;
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::System::Threading::{
+            CreateProcessW, DeleteProcThreadAttributeList, GetExitCodeProcess,
+            InitializeProcThreadAttributeList, UpdateProcThreadAttribute, WaitForSingleObject,
+            CREATE_NO_WINDOW, EXTENDED_STARTUPINFO_PRESENT, PROCESS_INFORMATION,
+            PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY, STARTUPINFOEXW,
+        };
+        unsafe {
+            let mut size = 0usize;
+            InitializeProcThreadAttributeList(std::ptr::null_mut(), 1, 0, &mut size);
+            let mut storage = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
+            let list = storage.as_mut_ptr().cast();
+            if InitializeProcThreadAttributeList(list, 1, 0, &mut size) == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            let policy: u32 = 1;
+            if UpdateProcThreadAttribute(
+                list,
+                0,
+                PROC_THREAD_ATTRIBUTE_DESKTOP_APP_POLICY as usize,
+                (&policy as *const u32).cast(),
+                std::mem::size_of_val(&policy),
+                std::ptr::null_mut(),
+                std::ptr::null(),
+            ) == 0
+            {
+                DeleteProcThreadAttributeList(list);
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            let mut info: STARTUPINFOEXW = std::mem::zeroed();
+            info.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+            info.lpAttributeList = list;
+            let application: Vec<u16> = executable.as_os_str().encode_wide().chain([0]).collect();
+            let mut command: Vec<u16> = format!(
+                "\"{}\" --exact core::tests::msix_virtualization_probe --nocapture",
+                executable.display()
+            )
+            .encode_utf16()
+            .chain([0])
+            .collect();
+            let mut process: PROCESS_INFORMATION = std::mem::zeroed();
+            let created = CreateProcessW(
+                application.as_ptr(),
+                command.as_mut_ptr(),
+                std::ptr::null(),
+                std::ptr::null(),
+                0,
+                EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW,
+                std::ptr::null(),
+                std::ptr::null(),
+                &info.StartupInfo,
+                &mut process,
+            );
+            DeleteProcThreadAttributeList(list);
+            if created == 0 {
+                return Err(std::io::Error::last_os_error().to_string());
+            }
+            let waited = WaitForSingleObject(process.hProcess, 30000);
+            let mut exit = 0;
+            let read = GetExitCodeProcess(process.hProcess, &mut exit);
+            CloseHandle(process.hThread);
+            CloseHandle(process.hProcess);
+            if waited != 0 || read == 0 || exit != 0 {
+                return Err(format!("Relay failed: wait={waited}, exit={exit}"));
+            }
+            Ok(())
+        }
+    }
+
     // Run only in a disposable, packaged test installation controlled by CI.
     #[test]
     fn msix_virtualization_probe() {
@@ -816,6 +887,27 @@ mod tests {
             unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
         if action == "identity" {
             fs::write(result_path, package_status.to_string()).unwrap();
+            return;
+        }
+        if action == "relay" {
+            let child_report = result_path.with_extension("grandchild.txt");
+            let status = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "core::tests::msix_virtualization_probe",
+                    "--nocapture",
+                ])
+                .env("AGENTCLEANUP_MSIX_PROBE_ACTION", "identity")
+                .env("AGENTCLEANUP_MSIX_PROBE_RESULT", &child_report)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            let grandchild = fs::read_to_string(child_report).unwrap();
+            fs::write(
+                result_path,
+                format!("relay={package_status}; grandchild={grandchild}"),
+            )
+            .unwrap();
             return;
         }
         assert_eq!(package_status, 122);
@@ -896,7 +988,12 @@ mod tests {
                         .unwrap();
                     assert!(status.success());
                     let via_shell = fs::read_to_string(child_report).unwrap();
-                    format!("child package status: {direct}; via system shell: {via_shell}")
+                    let relay_report = result_path.with_extension("relay.txt");
+                    std::env::set_var("AGENTCLEANUP_MSIX_PROBE_ACTION", "relay");
+                    std::env::set_var("AGENTCLEANUP_MSIX_PROBE_RESULT", &relay_report);
+                    start_breakaway_relay(&executable).unwrap();
+                    let breakaway = fs::read_to_string(relay_report).unwrap();
+                    format!("child package status: {direct}; via system shell: {via_shell}; breakaway: {breakaway}")
                 }
                 _ => panic!("unknown probe action"),
             }

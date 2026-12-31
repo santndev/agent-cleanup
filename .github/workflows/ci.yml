@@ -205,9 +205,20 @@ jobs:
             Add-AppxPackage -Path (Resolve-Path dist/AgentCleanup-probe.msix).Path
             $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\AgentCleanup.exe'
             if (!(Test-Path -LiteralPath $alias)) { throw 'Package execution alias missing' }
+            $managed = Join-Path $env:LOCALAPPDATA 'WorkspaceCleanup\proposals'
+            if (Test-Path -LiteralPath (Split-Path -Parent $managed)) { throw 'Refusing to touch existing AgentCleanup data' }
+            New-Item -ItemType Directory -Path $managed -Force | Out-Null
+            [IO.File]::WriteAllText((Join-Path $managed 'managed-msix-probe.json'),'{"schemaVersion":1,"managedBy":"WorkspaceCleanup","entries":[]}')
+            $env:AGENTCLEANUP_MSIX_PROBE_RESULT = $report
+            $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'proposal'
+            $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+            if (!(Test-Path -LiteralPath $report)) { throw "Proposal result missing, exit $($proc.ExitCode)" }
+            $lines = Get-Content -LiteralPath $report
+            Write-Output ($lines -join "`n")
+            if ($lines[0] -ne 'OK') { throw 'External managed proposal could not be pinned' }
+            Remove-Item -LiteralPath $report
             New-Item -ItemType Directory -Path $cache | Out-Null
             [IO.File]::WriteAllText((Join-Path $cache 'agentcleanup-fixture.txt'),'synthetic cache fixture')
-            $env:AGENTCLEANUP_MSIX_PROBE_RESULT = $report
             $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'retain'
             $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
             if (!(Test-Path -LiteralPath $report)) { throw "Probe result missing, exit $($proc.ExitCode)" }
@@ -245,6 +256,13 @@ jobs:
             $lines = Get-Content -LiteralPath $report
             Write-Output ($lines -join "`n")
             if ($lines[0] -ne 'OK' -or (Test-Path -LiteralPath $cache)) { throw 'Permanent deletion did not remove the real cache' }
+            Remove-Item -LiteralPath $report
+            $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'races'
+            $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+            if (!(Test-Path -LiteralPath $report)) { throw "Race result missing, exit $($proc.ExitCode)" }
+            $lines = Get-Content -LiteralPath $report
+            Write-Output ($lines -join "`n")
+            if ($lines[0] -ne 'OK') { throw 'Packaged race or ACL test failed' }
           } finally {
             Get-AppxPackage -Name 'AgentCleanup.Validation' | Remove-AppxPackage -ErrorAction SilentlyContinue
             if ($cert) {

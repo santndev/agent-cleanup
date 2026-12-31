@@ -817,6 +817,17 @@ mod tests {
                     let review = crate::recycle::review_restore(&source).unwrap();
                     crate::recycle::restore_reviewed(&review).unwrap().display().to_string()
                 }
+                "races" => {
+                    handle_recovery_denies_source_replacement_and_moves_folder();
+                    folder_recovery_race_partial_then_merge_preserves_new_data();
+                    denied_acl_skips_and_continues();
+                    "race and ACL tests passed".to_owned()
+                }
+                "proposal" => {
+                    let proposal = local.join("WorkspaceCleanup").join("proposals").join("managed-msix-probe.json");
+                    assert!(crate::storage::pin_proposal(&proposal).unwrap().is_some());
+                    "external proposal pinned".to_owned()
+                }
                 _ => panic!("unknown probe action"),
             }
         });

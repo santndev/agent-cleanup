@@ -206,7 +206,7 @@ jobs:
             $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\AgentCleanup.exe'
             if (!(Test-Path -LiteralPath $alias)) { throw 'Package execution alias missing' }
             $managed = Join-Path $env:LOCALAPPDATA 'WorkspaceCleanup\proposals'
-            if (Test-Path -LiteralPath (Split-Path -Parent $managed)) { throw 'Refusing to touch existing AgentCleanup data' }
+            if (Test-Path -LiteralPath (Join-Path $managed 'managed-msix-probe.json')) { throw 'Refusing to overwrite an existing proposal' }
             New-Item -ItemType Directory -Path $managed -Force | Out-Null
             [IO.File]::WriteAllText((Join-Path $managed 'managed-msix-probe.json'),'{"schemaVersion":1,"managedBy":"WorkspaceCleanup","entries":[]}')
             $env:AGENTCLEANUP_MSIX_PROBE_RESULT = $report
@@ -256,6 +256,35 @@ jobs:
             $lines = Get-Content -LiteralPath $report
             Write-Output ($lines -join "`n")
             if ($lines[0] -ne 'OK' -or (Test-Path -LiteralPath $cache)) { throw 'Permanent deletion did not remove the real cache' }
+            foreach ($relative in @('go-build','npm-cache','pip\Cache')) {
+              $cache = Join-Path $env:LOCALAPPDATA $relative
+              if (Test-Path -LiteralPath $cache) { throw "Refusing existing cache: $relative" }
+              New-Item -ItemType Directory -Path $cache -Force | Out-Null
+              [IO.File]::WriteAllText((Join-Path $cache 'agentcleanup-fixture.txt'),'synthetic cache fixture')
+              $env:AGENTCLEANUP_MSIX_PROBE_CACHE = $relative
+              Remove-Item -LiteralPath $report
+              $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'retain'
+              $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+              if (!(Test-Path -LiteralPath $report)) { throw "Retain result missing for $relative" }
+              $lines = Get-Content -LiteralPath $report
+              if ($lines[0] -ne 'OK') { throw "Retain failed for $relative : $($lines -join ' ')" }
+              $retained = $lines[1]
+              if ((Test-Path -LiteralPath $cache) -or !(Test-Path -LiteralPath (Join-Path $retained 'agentcleanup-fixture.txt'))) { throw "Retain not visible for $relative" }
+              Remove-Item -LiteralPath $report
+              $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'restore'
+              $env:AGENTCLEANUP_MSIX_PROBE_SOURCE = $retained
+              $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+              if (!(Test-Path -LiteralPath $report)) { throw "Restore result missing for $relative" }
+              $lines = Get-Content -LiteralPath $report
+              if ($lines[0] -ne 'OK' -or [IO.File]::ReadAllText((Join-Path $cache 'agentcleanup-fixture.txt')) -ne 'synthetic cache fixture') { throw "Restore failed for $relative" }
+              Remove-Item -LiteralPath $report
+              $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'permanent'
+              $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+              if (!(Test-Path -LiteralPath $report)) { throw "Deletion result missing for $relative" }
+              $lines = Get-Content -LiteralPath $report
+              if ($lines[0] -ne 'OK' -or (Test-Path -LiteralPath $cache)) { throw "Deletion failed for $relative" }
+              Write-Output "Retain, restore, permanent deletion passed for $relative"
+            }
             Remove-Item -LiteralPath $report
             $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'races'
             $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
@@ -263,6 +292,16 @@ jobs:
             $lines = Get-Content -LiteralPath $report
             Write-Output ($lines -join "`n")
             if ($lines[0] -ne 'OK') { throw 'Packaged race or ACL test failed' }
+            Get-AppxPackage -Name 'AgentCleanup.Validation' | Remove-AppxPackage
+            & $sign sign /fd SHA256 /sha1 $cert.Thumbprint dist/AgentCleanup-virtualized-test-x64.msix
+            if ($LASTEXITCODE -ne 0) { throw 'Signing app package failed' }
+            Add-AppxPackage -Path (Resolve-Path dist/AgentCleanup-virtualized-test-x64.msix).Path
+            $app = Start-Process -FilePath $alias -PassThru
+            Start-Sleep -Seconds 4
+            $app.Refresh()
+            if ($app.HasExited) { throw "Packaged application exited immediately: $($app.ExitCode)" }
+            Write-Output 'Packaged AgentCleanup process is running'
+            if (!$app.CloseMainWindow()) { $app.Kill() }
           } finally {
             Get-AppxPackage -Name 'AgentCleanup.Validation' | Remove-AppxPackage -ErrorAction SilentlyContinue
             if ($cert) {

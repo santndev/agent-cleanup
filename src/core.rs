@@ -800,7 +800,10 @@ mod tests {
         let result_path = PathBuf::from(std::env::var_os("AGENTCLEANUP_MSIX_PROBE_RESULT").unwrap());
         let result = std::panic::catch_unwind(|| {
             let local = local_app_data().unwrap();
-            let cache = local.join("Temp").join("node-compile-cache");
+            let relative = std::env::var("AGENTCLEANUP_MSIX_PROBE_CACHE")
+                .unwrap_or_else(|_| "Temp\\node-compile-cache".into());
+            assert!(LOCAL_CACHE_FOLDERS.iter().any(|(path, _)| *path == relative));
+            let cache = local.join(relative);
             match action.as_str() {
                 "retain" | "permanent" => {
                     assert_eq!(fs::read(cache.join("agentcleanup-fixture.txt")).unwrap(), b"synthetic cache fixture");

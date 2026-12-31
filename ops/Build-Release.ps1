@@ -1,7 +1,8 @@
 param(
     [switch]$Offline,
     [switch]$Store,
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$UpdateNetworkTest
 )
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
@@ -66,6 +67,10 @@ END
     if (!$SkipTests) {
         & $cargo.Source test @common -- --test-threads=2
         if ($LASTEXITCODE -ne 0) {throw 'Release tests failed.'}
+        if ($UpdateNetworkTest -and !$Store) {
+            & $cargo.Source test @common update::tests::official_release_checksum_and_tamper -- --ignored --test-threads=1
+            if ($LASTEXITCODE -ne 0) {throw 'Portable update network test failed.'}
+        }
     }
     & $cargo.Source rustc @common --bin agent-cleanup -- -C "link-arg=$obj" -C 'link-arg=-Wl,--no-insert-timestamp'
     if ($LASTEXITCODE -ne 0) {throw 'Release build failed.'}

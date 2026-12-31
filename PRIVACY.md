@@ -5,6 +5,10 @@ analytics, automatic uploads or network service. It reads the selected
 workspaces and local Git metadata to build a reviewable list. Git launches
 locally with protected configuration and does not fetch repositories.
 
+## Portable updates
+
+The portable app checks the public GitHub Releases API when opened without a proposal and when the user requests an update check. Downloads occur only after the user confirms. GitHub receives ordinary connection and release-request metadata. Workspace paths, proposals, operation logs and file contents are never included in these requests. The portable version stores verified update binaries and activation receipts under LocalAppData\Programs\AgentCleanup. The Store edition uses Microsoft's update service.
+
 ## Local records
 
 The existing WorkspaceCleanup storage directory and recovery format remain

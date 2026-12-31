@@ -2,6 +2,10 @@
 mod core;
 mod recycle;
 mod storage;
+#[cfg(not(feature = "store"))]
+mod update;
+#[cfg(not(feature = "store"))]
+mod update_ui;
 mod windows_fs;
 use core::{effective_refs, execute, import, scan, totals, Entry, ItemOutcome, OperationReport};
 use eframe::egui;
@@ -24,6 +28,8 @@ enum Message {
 }
 #[derive(Default)]
 struct App {
+    #[cfg(not(feature = "store"))]
+    updater: update_ui::PortableUpdate,
     brand: Option<egui::TextureHandle>,
     entries: Vec<Entry>,
     roots: Vec<PathBuf>,
@@ -677,6 +683,12 @@ impl App {
         }
         ui.add_enabled_ui(idle, |ui| {
             ui.menu_button("More actions", |ui| {
+                #[cfg(not(feature = "store"))]
+                if ui.button("Check for updates").clicked() {
+                    ui.close_menu();
+                    self.status = "Checking for updates...".into();
+                    self.updater.check(false);
+                }
                 if ui.button("Import JSON").clicked() {
                     ui.close_menu();
                     if let Some(path) = rfd::FileDialog::new()
@@ -1612,6 +1624,8 @@ impl App {
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
         self.render(ctx);
+        #[cfg(not(feature = "store"))]
+        self.updater.acknowledge(ctx);
     }
 }
 impl App {
@@ -1626,6 +1640,8 @@ impl App {
             )));
         }
         let idle = self.rx.is_none() && self.review.is_none() && self.restore_review.is_none();
+        #[cfg(not(feature = "store"))]
+        let idle = idle && !self.updater.poll_and_show(ctx, &mut self.status, idle);
         if self.rx.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
@@ -1838,6 +1854,16 @@ impl App {
 fn main() -> eframe::Result {
     let mut args = std::env::args_os().skip(1);
     let first = args.next();
+    #[cfg(not(feature = "store"))]
+    let health = first.as_deref().is_some_and(|arg| arg == "--update-health");
+    #[cfg(not(feature = "store"))]
+    let marker = if health {
+        args.next().map(PathBuf::from)
+    } else {
+        None
+    };
+    #[cfg(not(feature = "store"))]
+    let first = if health { None } else { first };
     let restore = first
         .as_deref()
         .is_some_and(|arg| arg == "--review-restore");
@@ -1862,6 +1888,13 @@ fn main() -> eframe::Result {
             install_fonts(&cc.egui_ctx);
             theme(&cc.egui_ctx, true);
             let mut app = App::default();
+            #[cfg(not(feature = "store"))]
+            {
+                app.updater.health = marker;
+                if proposal.is_none() && !health {
+                    app.updater.check(true);
+                }
+            }
             if let Some(path) = proposal {
                 if restore {
                     app.prepare_restore(path);

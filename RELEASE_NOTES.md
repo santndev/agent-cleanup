@@ -1,3 +1,13 @@
+# AgentCleanup 0.2.0-beta.5
+
+- Portable-first distribution, with automatic release checks at standalone startup and manual checks under More actions.
+- User confirmation before download. Verification of the official GitHub EXE digest, SHA256SUMS.txt, size and executable version before launch.
+- Side-by-side version installation. A successful startup activates the new version; startup failures leave the previous version available.
+- Updated one-prompt agent instructions and portable version discovery for subsequent handoffs.
+- Existing review, recoverable cleanup and NTFS hard-link protection remain supported.
+
+Windows x64 portable beta. The initial beta.5 download is required to enable future in-app updates. Download the ZIP or standalone executable and check SHA256SUMS.txt. The portable executable is unsigned. The separate Microsoft Store edition uses Store-managed updates.
+
 # AgentCleanup 0.2.0-beta.4
 
 - New AI-native brand and Windows icon.

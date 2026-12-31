@@ -114,7 +114,11 @@ fn show_summary(ui: &mut egui::Ui, summary: &OperationReport, report_open: &mut 
     };
     egui::Frame::new()
         .fill(ui.visuals().faint_bg_color)
-        .inner_margin(10)
+        .inner_margin(if ui.ctx().screen_rect().height() <= 520. {
+            4
+        } else {
+            10
+        })
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
             ui.horizontal_wrapped(|ui| {
@@ -579,6 +583,90 @@ impl App {
         ctx.copy_text("Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.".into());
         self.status = "Prompt copied. Paste it into your coding agent.".into();
     }
+    fn show_source_actions(&mut self, ui: &mut egui::Ui, idle: bool) {
+        let ctx = ui.ctx().clone();
+        if ui
+            .add_enabled(
+                idle,
+                primary_button("Copy prompt for my coding agent", idle),
+            )
+            .clicked()
+        {
+            self.copy_agent_prompt(&ctx);
+        }
+        if ui
+            .add_enabled(idle, egui::Button::new("Choose workspace"))
+            .clicked()
+        {
+            if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                self.load(path, false);
+            }
+        }
+        if ui
+            .add_enabled(
+                idle && (!self.roots.is_empty() || !self.manifests.is_empty()),
+                egui::Button::new("Rescan"),
+            )
+            .clicked()
+        {
+            self.rescan();
+        }
+    }
+    fn show_utility_actions(&mut self, ui: &mut egui::Ui, idle: bool) {
+        ui.add_enabled_ui(idle, |ui| {
+            ui.menu_button("Restore from recovery", |ui| {
+                if ui.button("Restore file").clicked() {
+                    ui.close_menu();
+                    if let Some(path) = rfd::FileDialog::new().pick_file() {
+                        self.prepare_restore(path);
+                    }
+                }
+                if ui.button("Restore folder").clicked() {
+                    ui.close_menu();
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        self.prepare_restore(path);
+                    }
+                }
+            });
+        });
+        ui.add_enabled_ui(idle, |ui| {
+            ui.menu_button("More actions", |ui| {
+                if ui.button("Import JSON").clicked() {
+                    ui.close_menu();
+                    if let Some(path) = rfd::FileDialog::new()
+                        .add_filter("Proposal", &["json"])
+                        .pick_file()
+                    {
+                        self.load(path, true);
+                    }
+                }
+                #[cfg(not(feature = "store"))]
+                if ui
+                    .button("Local caches")
+                    .on_hover_text("Scan supported developer caches in your LocalAppData folder")
+                    .clicked()
+                {
+                    ui.close_menu();
+                    match core::local_app_data() {
+                        Ok(path) => self.load(path, false),
+                        Err(error) => self.status = error,
+                    }
+                }
+            });
+        });
+
+        let ctx = ui.ctx().clone();
+        if ui
+            .button(if ctx.style().visuals.dark_mode {
+                "Light theme"
+            } else {
+                "Dark theme"
+            })
+            .clicked()
+        {
+            theme(&ctx, !ctx.style().visuals.dark_mode);
+        }
+    }
     fn show_toolbar(&mut self, ctx: &egui::Context, idle: bool) {
         if self.brand.is_none() {
             let icon = eframe::icon_data::from_png_bytes(include_bytes!(
@@ -597,15 +685,22 @@ impl App {
         egui::TopBottomPanel::top("toolbar")
             .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(10))
             .show(ctx, |ui| {
+                let loaded = !self.manifests.is_empty()
+                    || !self.roots.is_empty()
+                    || !self.entries.is_empty();
+                let wide = ui.available_width() >= 1080.;
                 ui.horizontal(|ui| {
-                    let source = self.source_label();
+                    let source = if loaded {
+                        self.source_label()
+                    } else {
+                        "No proposal open".into()
+                    };
                     if let Some(brand) = &self.brand {
-                        ui.image((brand.id(), egui::vec2(36., 36.)));
+                        ui.image((brand.id(), egui::vec2(34., 34.)));
                     }
                     ui.vertical(|ui| {
-                        ui.set_width(250.);
+                        ui.set_width(180.);
                         ui.heading("AgentCleanup");
-
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&source).small().color(muted_color(ui)),
@@ -615,100 +710,36 @@ impl App {
                         .on_hover_text(&source);
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui
-                            .button(if ctx.style().visuals.dark_mode {
-                                "Light theme"
-                            } else {
-                                "Dark theme"
-                            })
-                            .clicked()
-                        {
-                            theme(ctx, !ctx.style().visuals.dark_mode);
-                        }
+                        let tools_width = if loaded && wide {
+                            ui.available_width()
+                        } else {
+                            ui.available_width().min(370.)
+                        };
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(tools_width, 34.),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                if loaded && wide {
+                                    self.show_source_actions(ui, idle);
+                                }
+                                self.show_utility_actions(ui, idle);
+                            },
+                        );
                     });
                 });
-                ui.horizontal_wrapped(|ui| {
-                    if (!self.manifests.is_empty()
-                        || !self.roots.is_empty()
-                        || !self.entries.is_empty())
-                        && ui
-                            .add_enabled(
-                                idle,
-                                primary_button("Copy prompt for my coding agent", idle),
-                            )
-                            .clicked()
-                    {
-                        self.copy_agent_prompt(ctx);
-                    }
-                    if ui
-                        .add_enabled(idle, egui::Button::new("Choose workspace"))
-                        .clicked()
-                    {
-                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                            self.load(path, false);
-                        }
-                    }
-                    if ui
-                        .add_enabled(
-                            idle && (!self.roots.is_empty() || !self.manifests.is_empty()),
-                            egui::Button::new("Rescan"),
-                        )
-                        .clicked()
-                    {
-                        self.rescan();
-                    }
-                    ui.separator();
-                    ui.add_enabled_ui(idle, |ui| {
-                        ui.menu_button("Restore from recovery", |ui| {
-                            if ui.button("Restore file").clicked() {
-                                ui.close_menu();
-                                if let Some(path) = rfd::FileDialog::new().pick_file() {
-                                    self.prepare_restore(path);
-                                }
-                            }
-                            if ui.button("Restore folder").clicked() {
-                                ui.close_menu();
-                                if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                                    self.prepare_restore(path);
-                                }
-                            }
-                        });
+                if loaded && !wide {
+                    ui.add_space(3.);
+                    ui.horizontal_wrapped(|ui| {
+                        self.show_source_actions(ui, idle);
                     });
-                    ui.add_enabled_ui(idle, |ui| {
-                        ui.menu_button("More actions", |ui| {
-                            if ui.button("Import JSON").clicked() {
-                                ui.close_menu();
-                                if let Some(path) = rfd::FileDialog::new()
-                                    .add_filter("Proposal", &["json"])
-                                    .pick_file()
-                                {
-                                    self.load(path, true);
-                                }
-                            }
-                            #[cfg(not(feature = "store"))]
-                            if ui
-                                .button("Local caches")
-                                .on_hover_text(
-                                    "Scan supported developer caches in your LocalAppData folder",
-                                )
-                                .clicked()
-                            {
-                                ui.close_menu();
-                                match core::local_app_data() {
-                                    Ok(path) => self.load(path, false),
-                                    Err(error) => self.status = error,
-                                }
-                            }
-                        });
-                    });
-                });
-                ui.separator();
-                if self.entries.is_empty() && self.manifests.is_empty() && self.roots.is_empty() {
+                }
+                if !loaded {
                     if !self.status.is_empty() {
                         ui.label(&self.status);
                     }
                     return;
                 }
+                ui.separator();
                 ui.horizontal_wrapped(|ui| {
                     let filters = usize::from(!self.kind.is_empty())
                         + usize::from(!self.git.is_empty())
@@ -934,7 +965,9 @@ impl App {
                             });
                     });
                 });
-                ui.small("Choose an item to review its destination before restoring.");
+                if ui.ctx().screen_rect().height() > 520. {
+                    ui.small("Choose an item to review its destination before restoring.");
+                }
             });
         }
         if let Some(path) = restore {
@@ -974,13 +1007,20 @@ impl App {
             .inner_margin(7)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                ui.horizontal(|ui| {
-                    ui.strong("Proposal");
-                    ui.add(egui::Label::new(&scope).truncate())
-                        .on_hover_text(&scope);
-                });
+                let compact = ui.ctx().screen_rect().height() <= 520.;
+                if !compact {
+                    ui.horizontal(|ui| {
+                        ui.strong("Proposal");
+                        ui.add(egui::Label::new(&scope).truncate())
+                            .on_hover_text(&scope);
+                    });
+                }
                 ui.horizontal_wrapped(|ui| {
-                    ui.small("Remaining checks");
+                    if compact {
+                        ui.small("Proposal checks").on_hover_text(&scope);
+                    } else {
+                        ui.small("Remaining checks");
+                    }
                     ui.colored_label(success_color(ui), format!("{verified} recognized"));
                     ui.separator();
                     ui.label(format!("{manual} need manual review"));
@@ -994,7 +1034,9 @@ impl App {
                         format!("{blocked} blocked"),
                     );
                     ui.separator();
-                    ui.small("Agent details are self-reported.");
+                    if !compact {
+                        ui.small("Agent details are self-reported.");
+                    }
                 });
             });
         ui.add_space(6.);
@@ -1068,7 +1110,14 @@ impl App {
                         .color(muted_color(ui)),
                     );
                     ui.add_space(12.);
-                    ui.small("You can also choose a workspace manually from the toolbar.");
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Choose workspace"))
+                        .clicked()
+                    {
+                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                            self.load(path, false);
+                        }
+                    }
                 } else {
                     ui.heading(if self.entries.is_empty() {
                         "No remaining items"

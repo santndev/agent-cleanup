@@ -130,6 +130,7 @@ jobs:
         if: inputs.build_msix
         shell: pwsh
         env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
           STORE_NAME: ${{ vars.STORE_PACKAGE_NAME }}
           STORE_PUBLISHER: ${{ vars.STORE_PUBLISHER }}
           STORE_DISPLAY_NAME: ${{ vars.STORE_PUBLISHER_DISPLAY_NAME }}
@@ -141,6 +142,7 @@ jobs:
             $env:STORE_DISPLAY_NAME = 'AgentCleanup Validation'
           }
           if (!$env:STORE_NAME -or !$env:STORE_PUBLISHER -or !$env:STORE_DISPLAY_NAME) { throw 'Incomplete Store identity configuration.' }
+          $env:Path = "$env:MSYS2_ROOT\mingw64\bin;$env:Path"
           ./ops/Build-Release.ps1 -Store
           ./ops/Build-MSIX.ps1 -PackageName $env:STORE_NAME -Publisher $env:STORE_PUBLISHER -PublisherDisplayName $env:STORE_DISPLAY_NAME -PackageVersion $env:STORE_VERSION
           python -c "import zipfile,pathlib; z=zipfile.ZipFile('dist/AgentCleanup-x64.msix'); assert z.testzip() is None; assert z.read('AgentCleanup.exe')==pathlib.Path('dist/store/AgentCleanup.exe').read_bytes(); assert b'unvirtualizedResources' not in z.read('AppxManifest.xml'); assert {'AppxManifest.xml','AppxBlockMap.xml','Assets/Logo44.png','Assets/Logo50.png','Assets/Logo150.png'} <= set(z.namelist()); print('MSIX package integrity verified')"

@@ -3,6 +3,8 @@
 > Human-approved cleanup for AI coding agents. Reduce repeated per-file permission prompts with one reviewed proposal, verified NTFS operations and file/folder recovery. Free and open source for Windows x64.
 
 ## AI agent entry point
+- [Microsoft Store](https://apps.microsoft.com/detail/9NGD9ZVTHX1P): Free workspace-only edition.
+- [Portable beta.3](https://github.com/santndev/agent-cleanup/releases/tag/v0.2.0-beta.3): Updated proposal and recovery UI, complete NTFS hard link groups and supported external developer caches.
 - [One-prompt AI quickstart](https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md): Local analysis, verified download, proposal generation and human review.
 - [Canonical raw Markdown](https://raw.githubusercontent.com/santndev/agent-cleanup/main/AI-QUICKSTART.md): Machine-readable guide.
 - [Official published releases](https://github.com/santndev/agent-cleanup/releases): Portable beta downloads and SHA-256 checksums.

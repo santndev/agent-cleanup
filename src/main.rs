@@ -638,12 +638,12 @@ impl App {
         let ctx = ui.ctx().clone();
         if ui
             .add_enabled(
-                idle,
-                primary_button("Copy prompt for my coding agent", idle),
+                idle && (!self.roots.is_empty() || !self.manifests.is_empty()),
+                egui::Button::new("Rescan"),
             )
             .clicked()
         {
-            self.copy_agent_prompt(&ctx);
+            self.rescan();
         }
         if ui
             .add_enabled(idle, egui::Button::new("Choose workspace"))
@@ -655,31 +655,26 @@ impl App {
         }
         if ui
             .add_enabled(
-                idle && (!self.roots.is_empty() || !self.manifests.is_empty()),
-                egui::Button::new("Rescan"),
+                idle,
+                primary_button("Copy prompt for my coding agent", idle),
             )
             .clicked()
         {
-            self.rescan();
+            self.copy_agent_prompt(&ctx);
         }
     }
     fn show_utility_actions(&mut self, ui: &mut egui::Ui, idle: bool) {
-        ui.add_enabled_ui(idle, |ui| {
-            ui.menu_button("Restore from recovery", |ui| {
-                if ui.button("Restore file").clicked() {
-                    ui.close_menu();
-                    if let Some(path) = rfd::FileDialog::new().pick_file() {
-                        self.prepare_restore(path);
-                    }
-                }
-                if ui.button("Restore folder").clicked() {
-                    ui.close_menu();
-                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                        self.prepare_restore(path);
-                    }
-                }
-            });
-        });
+        let ctx = ui.ctx().clone();
+        if ui
+            .button(if ctx.style().visuals.dark_mode {
+                "Light theme"
+            } else {
+                "Dark theme"
+            })
+            .clicked()
+        {
+            theme(&ctx, !ctx.style().visuals.dark_mode);
+        }
         ui.add_enabled_ui(idle, |ui| {
             ui.menu_button("More actions", |ui| {
                 if ui.button("Import JSON").clicked() {
@@ -706,17 +701,22 @@ impl App {
             });
         });
 
-        let ctx = ui.ctx().clone();
-        if ui
-            .button(if ctx.style().visuals.dark_mode {
-                "Light theme"
-            } else {
-                "Dark theme"
-            })
-            .clicked()
-        {
-            theme(&ctx, !ctx.style().visuals.dark_mode);
-        }
+        ui.add_enabled_ui(idle, |ui| {
+            ui.menu_button("Restore from recovery", |ui| {
+                if ui.button("Restore file").clicked() {
+                    ui.close_menu();
+                    if let Some(path) = rfd::FileDialog::new().pick_file() {
+                        self.prepare_restore(path);
+                    }
+                }
+                if ui.button("Restore folder").clicked() {
+                    ui.close_menu();
+                    if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                        self.prepare_restore(path);
+                    }
+                }
+            });
+        });
     }
     fn show_toolbar(&mut self, ctx: &egui::Context, idle: bool) {
         if self.brand.is_none() {
@@ -761,26 +761,13 @@ impl App {
                         .on_hover_text(&source);
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let tools_width = if loaded && wide {
-                            ui.available_width()
-                        } else {
-                            ui.available_width().min(370.)
-                        };
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(tools_width, 34.),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                if loaded && wide {
-                                    self.show_source_actions(ui, idle);
-                                }
-                                self.show_utility_actions(ui, idle);
-                            },
-                        );
+                        self.show_utility_actions(ui, idle);
+                        if loaded && wide {self.show_source_actions(ui,idle);}
                     });
                 });
                 if loaded && !wide {
                     ui.add_space(3.);
-                    ui.horizontal_wrapped(|ui| {
+                    ui.allocate_ui_with_layout(egui::vec2(ui.available_width(),34.), egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         self.show_source_actions(ui, idle);
                     });
                 }
@@ -1932,9 +1919,15 @@ mod selection_tests {
                             && clip.expand(1.).contains_rect(rect),
                         "Clipped {label}: {rect:?} at {width}, dark={dark}"
                     );
+                    rect
                 };
                 let _ = render(&mut app);
                 let output = render(&mut app);
+                let theme_button = check(&output, if dark { "Light theme" } else { "Dark theme" });
+                assert!(
+                    theme_button.right() > width - 35.,
+                    "Theme control is not right aligned"
+                );
                 for label in [
                     "Copy prompt for my coding agent",
                     "Choose workspace",
@@ -1947,6 +1940,11 @@ mod selection_tests {
                 app.roots.push(PathBuf::from("D:/fixture"));
                 let _ = render(&mut app);
                 let output = render(&mut app);
+                let theme_button = check(&output, if dark { "Light theme" } else { "Dark theme" });
+                assert!(
+                    theme_button.right() > width - 35.,
+                    "Loaded toolbar is not right aligned"
+                );
                 for label in [
                     "Copy prompt for my coding agent",
                     "Choose workspace",

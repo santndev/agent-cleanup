@@ -755,7 +755,7 @@ impl App {
                             idle && eligible > 0,
                             egui::Button::new(label).min_size(egui::vec2(112., 0.)),
                         )
-                        .on_hover_text("Applies to all eligible items, including filtered rows")
+                        .on_hover_text("Applies to all eligible items, including filtered rows. Click any row to select or unselect; right-click for details.")
                         .clicked()
                     {
                         toggle_all(&mut self.entries);
@@ -1064,7 +1064,7 @@ impl App {
         }) {
             ui.horizontal_wrapped(|ui| {
                 ui.colored_label(ui.visuals().error_fg_color, "Some items are blocked.");
-                ui.small("Select a reason or status for details.");
+                ui.small("Click a blocked row for details.");
                 if ui.button("View details").clicked() {
                     self.details = Some(blocked.path.clone());
                 }
@@ -1221,26 +1221,11 @@ impl App {
                                 },
                             );
                             table_cell(ui, columns[1], 36., |ui| {
-                                let response = ui
-                                    .add(
-                                        egui::Label::new(egui::RichText::new(&name).strong())
-                                            .truncate()
-                                            .sense(egui::Sense::click()),
-                                    )
-                                    .on_hover_text(&path);
-                                if response.clicked() {
-                                    self.details = Some(e.path.clone());
-                                }
-                                response.context_menu(|ui| {
-                                    if ui.button("Copy full path").clicked() {
-                                        ui.ctx().copy_text(path.clone());
-                                        ui.close_menu();
-                                    }
-                                    if ui.button("Details").clicked() {
-                                        self.details = Some(e.path.clone());
-                                        ui.close_menu();
-                                    }
-                                });
+                                ui.add(
+                                    egui::Label::new(egui::RichText::new(&name).strong())
+                                        .truncate(),
+                                )
+                                .on_hover_text(&path);
                                 ui.add(
                                     egui::Label::new(
                                         egui::RichText::new(folder).small().color(muted_color(ui)),
@@ -1264,20 +1249,14 @@ impl App {
                             });
                             table_cell(ui, columns[3], 36., |ui| {
                                 if matches!(label.as_str(), "Blocked" | "Error" | "Skipped") {
-                                    if ui
-                                        .add(
-                                            egui::Label::new(
-                                                egui::RichText::new(&detail)
-                                                    .color(ui.visuals().error_fg_color),
-                                            )
-                                            .truncate()
-                                            .sense(egui::Sense::click()),
+                                    ui.add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&detail)
+                                                .color(ui.visuals().error_fg_color),
                                         )
-                                        .on_hover_text(&detail)
-                                        .clicked()
-                                    {
-                                        self.details = Some(e.path.clone());
-                                    }
+                                        .truncate(),
+                                    )
+                                    .on_hover_text(&detail);
                                     ui.small(if label == "Blocked" {
                                         "Protected item"
                                     } else {
@@ -1287,17 +1266,8 @@ impl App {
                                 }
                                 let (category, reason) =
                                     e.reason.split_once(" | ").unwrap_or(("", &e.reason));
-                                if ui
-                                    .add(
-                                        egui::Label::new(reason)
-                                            .truncate()
-                                            .sense(egui::Sense::click()),
-                                    )
-                                    .on_hover_text(&e.reason)
-                                    .clicked()
-                                {
-                                    self.details = Some(e.path.clone());
-                                }
+                                ui.add(egui::Label::new(reason).truncate())
+                                    .on_hover_text(&e.reason);
                                 if e.error.is_none() {
                                     ui.add(
                                         egui::Label::new(
@@ -1337,21 +1307,15 @@ impl App {
                                 }
                             });
                             table_cell(ui, columns[4], 36., |ui| {
-                                if ui
-                                    .add(
-                                        egui::Label::new(
-                                            egui::RichText::new(&label)
-                                                .strong()
-                                                .color(status_color(ui, &label)),
-                                        )
-                                        .truncate()
-                                        .sense(egui::Sense::click()),
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(&label)
+                                            .strong()
+                                            .color(status_color(ui, &label)),
                                     )
-                                    .on_hover_text(&detail)
-                                    .clicked()
-                                {
-                                    self.details = Some(e.path.clone());
-                                }
+                                    .truncate(),
+                                )
+                                .on_hover_text(&detail);
                                 if label != detail && label != "Blocked" {
                                     ui.add(
                                         egui::Label::new(
@@ -1366,6 +1330,39 @@ impl App {
                             });
                         },
                     );
+                    let cell_rect = egui::Rect::from_min_max(
+                        egui::pos2(
+                            rect.min.x + columns[0] + ui.spacing().item_spacing.x,
+                            rect.min.y,
+                        ),
+                        rect.max,
+                    )
+                    .intersect(ui.clip_rect());
+                    let row = ui.interact(
+                        cell_rect,
+                        ui.id().with(("select-cells", index)),
+                        egui::Sense::click(),
+                    );
+                    if idle && row.clicked() {
+                        if e.error.is_none() {
+                            e.selected = !e.selected;
+                        } else {
+                            self.details = Some(e.path.clone());
+                        }
+                    }
+                    if row.hovered() && idle {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    row.context_menu(|ui| {
+                        if ui.button("Details").clicked() {
+                            self.details = Some(e.path.clone());
+                            ui.close_menu();
+                        }
+                        if ui.button("Copy full path").clicked() {
+                            ui.ctx().copy_text(path.clone());
+                            ui.close_menu();
+                        }
+                    });
                 });
             }
         });

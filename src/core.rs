@@ -866,7 +866,8 @@ mod tests {
                 }
                 "childidentity" => {
                     let child_report = result_path.with_extension("child.txt");
-                    let status = Command::new(std::env::current_exe().unwrap())
+                    let executable = std::env::current_exe().unwrap();
+                    let status = Command::new(&executable)
                         .args([
                             "--exact",
                             "core::tests::msix_virtualization_probe",
@@ -877,10 +878,25 @@ mod tests {
                         .status()
                         .unwrap();
                     assert!(status.success());
-                    format!(
-                        "child package status: {}",
-                        fs::read_to_string(child_report).unwrap()
-                    )
+                    let direct = fs::read_to_string(&child_report).unwrap();
+                    fs::remove_file(&child_report).unwrap();
+                    let command = format!(
+                        "\"\"{}\" --exact core::tests::msix_virtualization_probe --nocapture\"",
+                        executable.display()
+                    );
+                    let shell = PathBuf::from(std::env::var_os("SystemRoot").unwrap())
+                        .join("System32")
+                        .join("cmd.exe");
+                    let status = Command::new(shell)
+                        .args(["/d", "/s", "/c"])
+                        .raw_arg(command)
+                        .env("AGENTCLEANUP_MSIX_PROBE_ACTION", "identity")
+                        .env("AGENTCLEANUP_MSIX_PROBE_RESULT", &child_report)
+                        .status()
+                        .unwrap();
+                    assert!(status.success());
+                    let via_shell = fs::read_to_string(child_report).unwrap();
+                    format!("child package status: {direct}; via system shell: {via_shell}")
                 }
                 _ => panic!("unknown probe action"),
             }

@@ -24,6 +24,7 @@ enum Message {
 }
 #[derive(Default)]
 struct App {
+    brand: Option<egui::TextureHandle>,
     entries: Vec<Entry>,
     roots: Vec<PathBuf>,
     manifests: Vec<PathBuf>,
@@ -125,7 +126,11 @@ fn show_summary(ui: &mut egui::Ui, summary: &OperationReport, report_open: &mut 
                         .color(green),
                 );
                 ui.label(
-                    egui::RichText::new(format!("{failed} Errors")).color(if failed > 0 {
+                    egui::RichText::new(format!(
+                        "{failed} {}",
+                        if failed == 1 { "Error" } else { "Errors" }
+                    ))
+                    .color(if failed > 0 {
                         ui.visuals().error_fg_color
                     } else {
                         ui.visuals().text_color()
@@ -166,23 +171,31 @@ fn theme(ctx: &egui::Context, dark: bool) {
         egui::Visuals::light()
     };
     if dark {
-        style.visuals.panel_fill = Color32::from_rgb(21, 25, 31);
-        style.visuals.window_fill = Color32::from_rgb(29, 35, 43);
-        style.visuals.faint_bg_color = Color32::from_rgb(29, 35, 43);
+        style.visuals.panel_fill = Color32::from_rgb(13, 22, 34);
+        style.visuals.window_fill = Color32::from_rgb(22, 35, 51);
+        style.visuals.faint_bg_color = Color32::from_rgb(22, 35, 51);
         style.visuals.extreme_bg_color = Color32::from_rgb(17, 21, 26);
         style.visuals.widgets.noninteractive.fg_stroke.color = Color32::from_rgb(241, 245, 249);
         style.visuals.widgets.inactive.fg_stroke.color = Color32::from_rgb(226, 232, 240);
-        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(46, 54, 65);
-        style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(46, 54, 65);
-        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(58, 70, 85);
-        style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(58, 70, 85);
-        style.visuals.selection.bg_fill = Color32::from_rgb(42, 77, 122);
+        style.visuals.widgets.inactive.bg_fill = Color32::from_rgb(33, 49, 66);
+        style.visuals.widgets.inactive.weak_bg_fill = Color32::from_rgb(33, 49, 66);
+        style.visuals.widgets.hovered.bg_fill = Color32::from_rgb(44, 64, 83);
+        style.visuals.widgets.hovered.weak_bg_fill = Color32::from_rgb(44, 64, 83);
+        style.visuals.selection.bg_fill = Color32::from_rgb(31, 80, 85);
     } else {
         style.visuals.panel_fill = Color32::from_rgb(247, 249, 252);
         style.visuals.window_fill = Color32::WHITE;
+        style.visuals.selection.bg_fill = Color32::from_rgb(213, 238, 235);
         style.visuals.faint_bg_color = Color32::from_rgb(235, 240, 246);
     }
     style.spacing.item_spacing = Vec2::new(8., 5.);
+    style.spacing.scroll.floating = false;
+    style.visuals.window_corner_radius = egui::CornerRadius::same(12);
+    style.visuals.error_fg_color = if dark {
+        Color32::from_rgb(255, 155, 151)
+    } else {
+        Color32::from_rgb(166, 37, 42)
+    };
     style.spacing.button_padding = Vec2::new(10., 5.);
     style.spacing.interact_size.y = 30.;
     for (text, points) in [
@@ -481,7 +494,7 @@ fn primary_button(label: &str, enabled: bool) -> egui::Button<'_> {
     };
     let mut button = egui::Button::new(text).min_size(egui::vec2(130., 34.));
     if enabled {
-        button = button.fill(egui::Color32::from_rgb(42, 104, 187));
+        button = button.fill(egui::Color32::from_rgb(15, 112, 113));
     }
     button
 }
@@ -555,15 +568,32 @@ impl App {
         }
     }
     fn show_toolbar(&mut self, ctx: &egui::Context, idle: bool) {
+        if self.brand.is_none() {
+            let icon = eframe::icon_data::from_png_bytes(include_bytes!(
+                "../assets/AgentCleanup-icon.png"
+            ))
+            .expect("Brand icon");
+            self.brand = Some(ctx.load_texture(
+                "agentcleanup-brand",
+                egui::ColorImage::from_rgba_unmultiplied(
+                    [icon.width as usize, icon.height as usize],
+                    &icon.rgba,
+                ),
+                egui::TextureOptions::LINEAR,
+            ));
+        }
         egui::TopBottomPanel::top("toolbar")
             .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(10))
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
                     let source = self.source_label();
+                    if let Some(brand) = &self.brand {
+                        ui.image((brand.id(), egui::vec2(36., 36.)));
+                    }
                     ui.vertical(|ui| {
-                        ui.set_width((ui.available_width() * 0.25).clamp(170., 280.));
+                        ui.set_width(250.);
                         ui.heading("AgentCleanup");
-                        ui.label(egui::RichText::new("AI proposes. You approve.").small());
+
                         ui.add(
                             egui::Label::new(
                                 egui::RichText::new(&source).small().color(muted_color(ui)),
@@ -583,66 +613,75 @@ impl App {
                         {
                             theme(ctx, !ctx.style().visuals.dark_mode);
                         }
-                        if ui
-                            .add_enabled(
-                                idle && (!self.roots.is_empty() || !self.manifests.is_empty()),
-                                egui::Button::new("Rescan"),
-                            )
-                            .clicked()
+                    });
+                });
+                ui.horizontal_wrapped(|ui| {
+                    if ui
+                        .add_enabled(idle, primary_button("Import JSON", idle))
+                        .clicked()
+                    {
+                        if let Some(path) = rfd::FileDialog::new()
+                            .add_filter("Proposal", &["json"])
+                            .pick_file()
                         {
-                            self.rescan();
+                            self.load(path, true);
                         }
-                        if ui
-                            .add_enabled(idle, egui::Button::new("Import JSON"))
-                            .clicked()
-                        {
-                            if let Some(path) = rfd::FileDialog::new()
-                                .add_filter("Proposal", &["json"])
-                                .pick_file()
-                            {
-                                self.load(path, true);
+                    }
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Choose workspace"))
+                        .clicked()
+                    {
+                        if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                            self.load(path, false);
+                        }
+                    }
+                    #[cfg(not(feature = "store"))]
+                    if ui
+                        .add_enabled(idle, egui::Button::new("Local caches"))
+                        .on_hover_text(
+                            "Scan supported developer caches in your LocalAppData folder",
+                        )
+                        .clicked()
+                    {
+                        match core::local_app_data() {
+                            Ok(path) => self.load(path, false),
+                            Err(error) => self.status = error,
+                        }
+                    }
+                    if ui
+                        .add_enabled(
+                            idle && (!self.roots.is_empty() || !self.manifests.is_empty()),
+                            egui::Button::new("Rescan"),
+                        )
+                        .clicked()
+                    {
+                        self.rescan();
+                    }
+                    ui.separator();
+                    ui.add_enabled_ui(idle, |ui| {
+                        ui.menu_button("Restore from recovery", |ui| {
+                            if ui.button("Restore file").clicked() {
+                                ui.close_menu();
+                                if let Some(path) = rfd::FileDialog::new().pick_file() {
+                                    self.prepare_restore(path);
+                                }
                             }
-                        }
-                        #[cfg(not(feature = "store"))]
-                        if ui
-                            .add_enabled(idle, egui::Button::new("Local caches"))
-                            .on_hover_text(
-                                "Scan supported developer caches in your LocalAppData folder",
-                            )
-                            .clicked()
-                        {
-                            match core::local_app_data() {
-                                Ok(path) => self.load(path, false),
-                                Err(error) => self.status = error,
+                            if ui.button("Restore folder").clicked() {
+                                ui.close_menu();
+                                if let Some(path) = rfd::FileDialog::new().pick_folder() {
+                                    self.prepare_restore(path);
+                                }
                             }
-                        }
-                        if ui
-                            .add_enabled(idle, egui::Button::new("Restore file"))
-                            .clicked()
-                        {
-                            if let Some(path) = rfd::FileDialog::new().pick_file() {
-                                self.prepare_restore(path);
-                            }
-                        }
-                        if ui
-                            .add_enabled(idle, egui::Button::new("Restore folder"))
-                            .clicked()
-                        {
-                            if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                                self.prepare_restore(path);
-                            }
-                        }
-                        if ui
-                            .add_enabled(idle, egui::Button::new("Choose workspace"))
-                            .clicked()
-                        {
-                            if let Some(path) = rfd::FileDialog::new().pick_folder() {
-                                self.load(path, false);
-                            }
-                        }
+                        });
                     });
                 });
                 ui.separator();
+                if self.entries.is_empty() && self.manifests.is_empty() && self.roots.is_empty() {
+                    if !self.status.is_empty() {
+                        ui.label(&self.status);
+                    }
+                    return;
+                }
                 ui.horizontal_wrapped(|ui| {
                     let filters = usize::from(!self.kind.is_empty())
                         + usize::from(!self.git.is_empty())
@@ -782,6 +821,7 @@ impl App {
                 let mut review = false;
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
+                        ui.set_max_width((ui.available_width() - 370.).max(140.));
                         ui.label(
                             egui::RichText::new(format!("{count} selected · {}", size(total)))
                                 .strong()
@@ -867,13 +907,18 @@ impl App {
         if self.entries.is_empty() || self.manifests.is_empty() {
             return;
         }
-        let blocked = self.entries.iter().filter(|e| e.error.is_some()).count();
-        let verified = self
-            .entries
-            .iter()
+        let pending = self.entries.iter().filter(|e| {
+            !matches!(
+                self.outcomes.get(&e.path),
+                Some(ItemOutcome::Deleted | ItemOutcome::Retained(_))
+            )
+        });
+        let blocked = pending.clone().filter(|e| e.error.is_some()).count();
+        let verified = pending
+            .clone()
             .filter(|e| e.recommended && e.error.is_none())
             .count();
-        let manual = self.entries.len() - verified - blocked;
+        let manual = pending.count() - verified - blocked;
         let scope = if self.manifests.len() == 1 && self.roots.is_empty() {
             self.entries
                 .iter()
@@ -890,7 +935,7 @@ impl App {
         egui::Frame::new()
             .fill(ui.visuals().faint_bg_color)
             .corner_radius(7.)
-            .inner_margin(10)
+            .inner_margin(7)
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
@@ -899,7 +944,7 @@ impl App {
                         .on_hover_text(&scope);
                 });
                 ui.horizontal_wrapped(|ui| {
-                    ui.small("App checks");
+                    ui.small("Remaining checks");
                     ui.colored_label(success_color(ui), format!("{verified} recognized"));
                     ui.separator();
                     ui.label(format!("{manual} need manual review"));
@@ -913,7 +958,7 @@ impl App {
                         format!("{blocked} blocked"),
                     );
                     ui.separator();
-                    ui.small("Agent name and reasons are self-reported.");
+                    ui.small("Agent details are self-reported.");
                 });
             });
         ui.add_space(6.);
@@ -934,30 +979,18 @@ impl App {
                 matches.then_some(index)
             })
             .collect();
-        if let Some(blocked) = visible
-            .iter()
-            .map(|i| &self.entries[*i])
-            .find(|e| e.error.is_some() && !self.outcomes.contains_key(&e.path))
-        {
-            egui::Frame::new()
-                .fill(ui.visuals().faint_bg_color)
-                .inner_margin(7)
-                .show(ui, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.colored_label(ui.visuals().error_fg_color, "Blocked");
-                        ui.strong(
-                            blocked
-                                .path
-                                .file_name()
-                                .unwrap_or_default()
-                                .to_string_lossy(),
-                        );
-                        if ui.button("View details").clicked() {
-                            self.details = Some(blocked.path.clone());
-                        }
-                    });
-                    ui.add(egui::Label::new(blocked.error.as_deref().unwrap_or_default()).wrap());
-                });
+        if let Some(blocked) = visible.iter().map(|i| &self.entries[*i]).find(|e| {
+            e.error.is_some()
+                && !self.outcomes.contains_key(&e.path)
+                && (self.manifests.is_empty() || visible.len() == 1)
+        }) {
+            ui.horizontal_wrapped(|ui| {
+                ui.colored_label(ui.visuals().error_fg_color, "Some items are blocked.");
+                ui.small("Select a reason or status for details.");
+                if ui.button("View details").clicked() {
+                    self.details = Some(blocked.path.clone());
+                }
+            });
         }
         if visible.len() == 1 {
             let e = &self.entries[visible[0]];
@@ -967,34 +1000,38 @@ impl App {
         }
         if visible.is_empty() {
             ui.vertical_centered(|ui| {
-                ui.add_space((ui.available_height() * 0.17).min(50.));
-                if idle && self.manifests.is_empty() && self.roots.is_empty() && ui.button("Copy prompt for my coding agent").clicked() {
-                    ui.ctx().copy_text("Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.".into());
-                    self.status = "Prompt copied. Paste it into your coding agent.".into();
-                }
-                ui.heading(if self.entries.is_empty() {
-                    "Review a cleanup proposal"
+                ui.add_space((ui.available_height() * 0.13).clamp(16., 64.));
+                if self.entries.is_empty() && self.manifests.is_empty() && self.roots.is_empty() {
+                    if let Some(brand) = &self.brand { ui.image((brand.id(), egui::vec2(84.,84.))); }
+                    ui.add_space(8.);
+                    ui.heading("Review cleanup with your AI agent");
+                    ui.label(egui::RichText::new("Prepare a proposal, review the files, and confirm once.").color(muted_color(ui)));
+                    ui.add_space(16.);
+                    if ui.add_enabled(idle, primary_button("Copy prompt for my coding agent", idle)).clicked() {
+                        ui.ctx().copy_text("Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.".into());
+                        self.status = "Prompt copied. Paste it into your coding agent.".into();
+                    }
+                    ui.add_space(5.);
+                    ui.label(egui::RichText::new("Paste into Codex, Claude Code or another local coding agent.").small().color(muted_color(ui)));
+                    ui.add_space(10.);
+                    if ui.add_enabled(idle, egui::Button::new("Import JSON proposal")).clicked() {
+                        if let Some(path) = rfd::FileDialog::new().add_filter("Proposal", &["json"]).pick_file() { self.load(path,true); }
+                    }
+                    ui.add_space(4.);
+                    if ui.add_enabled(idle, egui::Button::new("Scan a workspace")).clicked() {
+                        if let Some(path) = rfd::FileDialog::new().pick_folder() { self.load(path,false); }
+                    }
                 } else {
-                    "No matching items"
-                });
-                ui.label(
-                    egui::RichText::new(if self.entries.is_empty() {
-                        if self.roots.is_empty() && self.manifests.is_empty() {
-                            "Ask your coding agent to prepare a proposal, or import a JSON file."
-                        } else {
-                            "No remaining items in the current list."
-                        }
-                    } else {
-                        "Clear the search or adjust filters."
-                    })
-                    .color(muted_color(ui)),
-                );
+                    ui.heading(if self.entries.is_empty() {"No remaining items"} else {"No matching items"});
+                    ui.label(egui::RichText::new("Choose another workspace or adjust filters.").color(muted_color(ui)));
+                }
             });
             return;
         }
-        let width = ui.available_width() - 12.;
+        let width =
+            ui.available_width() - ui.spacing().scroll.bar_width - 4. * ui.spacing().item_spacing.x;
         let reason = (width * 0.29).clamp(155., 400.);
-        let columns = [26., (width - reason - 290.).max(220.), 92., reason, 120.];
+        let columns = [26., (width - reason - 238.).max(120.), 92., reason, 120.];
         let labels = [
             "",
             "File / folder",
@@ -1004,7 +1041,7 @@ impl App {
         ];
         egui::Frame::new()
             .fill(ui.visuals().faint_bg_color)
-            .inner_margin(egui::Margin::symmetric(6, 3))
+            .inner_margin(egui::Margin::symmetric(4, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
                     for (w, label) in columns.into_iter().zip(labels) {
@@ -1027,7 +1064,7 @@ impl App {
             scroll = scroll.vertical_scroll_offset(0.);
             self.table_scroll_reset = false;
         }
-        scroll.show_rows(ui, 46., visible.len(), |ui, range| {
+        scroll.show_rows(ui, 48., visible.len(), |ui, range| {
             for offset in range {
                 let index = visible[offset];
                 let outcome = self.outcomes.get(&self.entries[index].path);
@@ -1044,22 +1081,24 @@ impl App {
                     e.path.parent().unwrap_or(&e.path),
                     (columns[1] / 6.7) as usize,
                 );
-                let fill = if offset % 2 == 0 {
+                let fill = if e.selected {
+                    ui.visuals().selection.bg_fill
+                } else if offset % 2 == 0 {
                     ui.visuals().faint_bg_color
                 } else {
                     ui.visuals().panel_fill
                 };
                 let rect = egui::Rect::from_min_size(
                     ui.cursor().min,
-                    egui::vec2(ui.available_width(), 46.),
+                    egui::vec2(ui.available_width(), 48.),
                 );
                 ui.painter().rect_filled(rect, 0., fill);
                 ui.push_id(index, |ui| {
                     ui.allocate_ui_with_layout(
-                        egui::vec2(ui.available_width(), 46.),
+                        egui::vec2(ui.available_width(), 48.),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            ui.set_min_height(46.);
+                            ui.set_min_height(48.);
                             ui.add_enabled_ui(idle && e.error.is_none(), |ui| {
                                 ui.add_sized(
                                     [columns[0], 24.],
@@ -1117,7 +1156,7 @@ impl App {
                                 );
                             });
                             table_cell(ui, columns[3], 36., |ui| {
-                                if label == "Blocked" {
+                                if matches!(label.as_str(), "Blocked" | "Error" | "Skipped") {
                                     if ui
                                         .add(
                                             egui::Label::new(
@@ -1132,7 +1171,11 @@ impl App {
                                     {
                                         self.details = Some(e.path.clone());
                                     }
-                                    ui.small("Click for full reason");
+                                    ui.small(if label == "Blocked" {
+                                        "Protected item"
+                                    } else {
+                                        "Operation details"
+                                    });
                                     return;
                                 }
                                 let (category, reason) =
@@ -1168,6 +1211,12 @@ impl App {
                                         .truncate(),
                                     )
                                     .on_hover_text(&e.reason);
+                                } else if matches!(label.as_str(), "Deleted" | "Retained") {
+                                    ui.small(if label == "Retained" {
+                                        "Ready for restore"
+                                    } else {
+                                        "Cleanup complete"
+                                    });
                                 } else if !category.is_empty() {
                                     ui.add(
                                         egui::Label::new(
@@ -1181,16 +1230,22 @@ impl App {
                                 }
                             });
                             table_cell(ui, columns[4], 36., |ui| {
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(&label)
-                                            .strong()
-                                            .color(status_color(ui, &label)),
+                                if ui
+                                    .add(
+                                        egui::Label::new(
+                                            egui::RichText::new(&label)
+                                                .strong()
+                                                .color(status_color(ui, &label)),
+                                        )
+                                        .truncate()
+                                        .sense(egui::Sense::click()),
                                     )
-                                    .truncate(),
-                                )
-                                .on_hover_text(&detail);
-                                if label != detail {
+                                    .on_hover_text(&detail)
+                                    .clicked()
+                                {
+                                    self.details = Some(e.path.clone());
+                                }
+                                if label != detail && label != "Blocked" {
                                     ui.add(
                                         egui::Label::new(
                                             egui::RichText::new(&detail)
@@ -1269,10 +1324,9 @@ impl App {
             .show(ctx, |ui| {
                 let total = totals(entries).values().sum::<u64>();
                 ui.heading(format!("{} items · {}", entries.len(), size(total)));
-                ui.label(if self.permanent {
-                    "Permanent deletion"
-                } else {
-                    "Recoverable / Use Restore retained after cleanup. Disk space stays in use."
+                egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(8).inner_margin(10).show(ui, |ui| {
+                    ui.strong(if self.permanent {"Permanent deletion"} else {"Recoverable cleanup"});
+                    ui.label(if self.permanent {"Selected files will be permanently removed."} else {"Retained files can be restored. Their disk space stays in use."});
                 });
                 ui.small(
                     "Estimated logical size. Actual free space is measured after the operation.",
@@ -1358,7 +1412,9 @@ impl App {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
         self.show_toolbar(ctx, idle);
-        self.show_footer(ctx, idle);
+        if !self.entries.is_empty() || self.running_delete {
+            self.show_footer(ctx, idle);
+        }
         egui::CentralPanel::default()
             .frame(egui::Frame::central_panel(&ctx.style()).inner_margin(10))
             .show(ctx, |ui| {
@@ -1383,7 +1439,8 @@ impl App {
                         .max_height(360.)
                         .show(ui, |ui| {
                             for line in &self.report {
-                                ui.label(line);
+                                ui.add(egui::Label::new(line).wrap());
+                                ui.separator();
                                 let recovery = line.rsplit_once(" | ").and_then(|(status, _)| {
                                     status.strip_prefix("Retained: ").or_else(|| {
                                         status
@@ -1418,13 +1475,18 @@ impl App {
             let mut confirm = false;
             let mut cancel = false;
             egui::Window::new("Review restore")
+                .default_width(620.)
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
                 .show(ctx, |ui| {
-                    ui.label(format!("Retained item: {}", review.source.display()));
-                    ui.label(format!("{} reviewed objects", review.nodes.len()));
-                    ui.label(format!("Restore to: {}", review.destination.display()));
-                    ui.label("Existing files will never be overwritten.");
+                    ui.heading(format!("{} objects to restore", review.nodes.len()));
+                    ui.strong("Original destination");
+                    ui.label(review.destination.display().to_string());
+                    ui.add_space(4.);
+                    ui.strong("Recovery location");
+                    ui.label(review.source.display().to_string());
+                    ui.small("Existing files will never be overwritten.");
+                    ui.separator();
                     if !review.existing.is_empty() { ui.label(format!("Merge into {} existing reviewed folders; existing files stay untouched.", review.existing.len())); }
                     egui::ScrollArea::vertical().max_height(220.).show_rows(ui, 20., review.nodes.len(), |ui, range| {
                         for index in range {
@@ -1432,7 +1494,7 @@ impl App {
                         }
                     });
                     ui.horizontal(|ui| {
-                        confirm = ui.button("Confirm restore").clicked();
+                        confirm = ui.add(primary_button("Confirm restore", true)).clicked();
                         cancel = ui.button("Cancel").clicked();
                     });
                 });
@@ -1495,6 +1557,70 @@ fn main() -> eframe::Result {
 #[cfg(test)]
 mod selection_tests {
     use super::*;
+    #[test]
+    fn layout_keeps_primary_controls_visible_in_both_themes() {
+        for dark in [true, false] {
+            for width in [820., 1190.] {
+                let ctx = egui::Context::default();
+                theme(&ctx, dark);
+                let mut app = App::default();
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 630.));
+                let render = |app: &mut App| {
+                    ctx.run(
+                        egui::RawInput {
+                            screen_rect: Some(screen),
+                            ..Default::default()
+                        },
+                        |ctx| app.render(ctx),
+                    )
+                };
+                let check = |output: &egui::FullOutput, label: &str| {
+                    let (clip, rect) = output
+                        .shapes
+                        .iter()
+                        .find_map(|shape| {
+                            if let egui::Shape::Text(text) = &shape.shape {
+                                if text.galley.text() == label {
+                                    return Some((shape.clip_rect, text.visual_bounding_rect()));
+                                }
+                            }
+                            None
+                        })
+                        .unwrap_or_else(|| panic!("Missing {label} at {width}, dark={dark}"));
+                    assert!(
+                        screen.expand(1.).contains_rect(rect)
+                            && clip.expand(1.).contains_rect(rect),
+                        "Clipped {label}: {rect:?} at {width}, dark={dark}"
+                    );
+                };
+                let _ = render(&mut app);
+                let output = render(&mut app);
+                for label in [
+                    "Copy prompt for my coding agent",
+                    "Import JSON proposal",
+                    "Scan a workspace",
+                    "Restore from recovery",
+                ] {
+                    check(&output, label);
+                }
+                app.entries.push(entry("generated-cache", false));
+                app.roots.push(PathBuf::from("D:/fixture"));
+                let _ = render(&mut app);
+                let output = render(&mut app);
+                for label in [
+                    "Select All",
+                    "Filters",
+                    "File / folder",
+                    "Status",
+                    "Review selected",
+                    "Recoverable",
+                    "Permanent",
+                ] {
+                    check(&output, label);
+                }
+            }
+        }
+    }
     fn entry(name: &str, blocked: bool) -> Entry {
         Entry {
             workspace: PathBuf::from("D:\\fixture"),

@@ -423,6 +423,12 @@ fn inspect_with_local_root(
         }
         let mut descendants = Vec::new();
         let bytes = walk(&e.path, &mut descendants, cache, local)?;
+        let mut bytes = bytes;
+        for group in windows_fs::link_groups(&descendants)? {
+            for alias in group.iter().skip(1) {
+                bytes = bytes.saturating_sub(alias.bytes);
+            }
+        }
         descendants.sort_by(|a, b| a.path.cmp(&b.path));
         e.stamp = Some(Stamp {
             bytes,
@@ -879,6 +885,9 @@ mod tests {
         let file = dir.join("generated data.bin");
         let bytes = root.to_string_lossy().as_bytes().to_vec();
         fs::write(&file, &bytes).unwrap();
+        let alias = dir.join("second name.bin");
+        fs::hard_link(&file, &alias).unwrap();
+        let original_id = windows_fs::snapshot(&file).unwrap().identity;
         let manual = sandbox.file("notes.txt");
         let json = root.join("agent proposal.json");
         fs::write(&json,serde_json::json!({"schemaVersion":1,"agent":"Test agent","purpose":"Rebuild dependencies","entries":[
@@ -958,7 +967,10 @@ mod tests {
         click(&mut app, &dir.display().to_string());
         assert!(!file.exists());
         click(&mut app, "Confirm restore");
-        assert_eq!(fs::read(file).unwrap(), bytes);
+        for name in [file, alias] {
+            assert_eq!(windows_fs::snapshot(&name).unwrap().identity, original_id);
+            assert_eq!(fs::read(name).unwrap(), bytes);
+        }
         assert!(!app.outcomes.contains_key(&dir));
     }
 
@@ -1478,6 +1490,72 @@ mod tests {
         assert_eq!(fs::read(&unexpected).unwrap(), b"not reviewed");
         assert!(folder.exists());
     }
+    #[test]
+    fn link_group_roundtrip() {
+        let s = Sandbox::new();
+        let root = s.0.join("target");
+        fs::create_dir_all(root.join("debug")).unwrap();
+        let file = s.file("target/build.exe");
+        let alias = root.join("debug/alias.exe");
+        fs::hard_link(&file, &alias).unwrap();
+        let id = windows_fs::snapshot(&file).unwrap().identity;
+        let inspect_root = || inspect(&s.0, &root, String::new());
+        let e = inspect_root();
+        assert_eq!(e.stamp.as_ref().unwrap().bytes, 4);
+        let outside = s.0.join("outside.exe");
+        fs::hard_link(&file, &outside).unwrap();
+        assert!(inspect_root().error.unwrap().contains("2 of 3"));
+        for permanent in [true, false] {
+            assert!(delete(&e, permanent).is_err());
+        }
+        assert!(outside.exists() && file.exists() && alias.exists());
+        fs::remove_file(&outside).unwrap();
+        let ItemOutcome::Retained(path) = delete(&inspect_root(), false).unwrap() else {
+            panic!()
+        };
+        let review = crate::recycle::review_restore(&path).unwrap();
+        fs::hard_link(path.join("build.exe"), &outside).unwrap();
+        assert!(crate::recycle::review_restore(&path).is_err());
+        assert!(crate::recycle::restore_reviewed(&review).is_err());
+        assert!(path.join("debug/alias.exe").exists() && !root.exists());
+        fs::remove_file(outside).unwrap();
+        crate::recycle::restore_reviewed(&crate::recycle::review_restore(&path).unwrap()).unwrap();
+        for name in [&file, &alias] {
+            let node = windows_fs::snapshot(name).unwrap();
+            assert_eq!(node.identity, id);
+            assert_eq!(node.links, 2);
+            assert_eq!(fs::read(name).unwrap(), b"test");
+        }
+        delete(&inspect_root(), true).unwrap();
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn link_group_rollback_on_late_collision() {
+        let s = Sandbox::new();
+        let src = s.0.join("src");
+        let dest = s.0.join("dest");
+        fs::create_dir(&src).unwrap();
+        fs::create_dir(&dest).unwrap();
+        let file = s.file("src/a");
+        for name in ["b", "c"] {
+            fs::hard_link(&file, src.join(name)).unwrap();
+        }
+        let nodes = windows_fs::tree_snapshot(&src).unwrap();
+        fs::write(dest.join("c"), b"keep").unwrap();
+        assert!(windows_fs::change_links(&nodes, Some((&src, &dest))).is_err());
+        assert_eq!(fs::read(dest.join("c")).unwrap(), b"keep");
+        assert!(!dest.join("a").exists() && !dest.join("b").exists());
+        let mut after = windows_fs::tree_snapshot(&src).unwrap();
+        // NTFS may touch the parent directory timestamp even when all renames roll back.
+        assert_eq!(after[0].path, src);
+        after[0].modified = nodes[0].modified;
+        assert_eq!(after, nodes);
+        for name in ["a", "b", "c"] {
+            assert_eq!(fs::read(src.join(name)).unwrap(), b"test");
+        }
+    }
+
     #[test]
     fn supported_paths_hardlinks_and_cloud_attributes() {
         let s = Sandbox::new();

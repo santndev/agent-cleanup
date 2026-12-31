@@ -131,7 +131,7 @@ impl DirectorySecurity {
         Ok(result)
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Identity {
     volume: u64,
     id: [u8; 16],
@@ -145,6 +145,7 @@ pub struct Anchor {
 pub struct Node {
     pub path: PathBuf,
     pub identity: Identity,
+    pub links: u32,
     pub bytes: u64,
     pub modified: Option<SystemTime>,
     pub created: Option<SystemTime>,
@@ -240,8 +241,8 @@ fn node_from_handle(path: &Path, file: &File) -> Result<Node> {
     if unsafe { GetFileInformationByHandle(handle, &mut information) } == 0 {
         return Err(winerr());
     }
-    if !meta.is_dir() && information.nNumberOfLinks != 1 {
-        return Err("Hard-linked files are protected in this beta".into());
+    if !meta.is_dir() && information.nNumberOfLinks == 0 {
+        return Err("Invalid NTFS link count".into());
     }
     let mut id: FILE_ID_INFO = unsafe { std::mem::zeroed() };
     if unsafe {
@@ -260,6 +261,11 @@ fn node_from_handle(path: &Path, file: &File) -> Result<Node> {
         identity: Identity {
             volume: id.VolumeSerialNumber,
             id: id.FileId.Identifier,
+        },
+        links: if meta.is_dir() {
+            1
+        } else {
+            information.nNumberOfLinks
         },
         bytes: meta.len(),
         modified: meta.modified().ok(),
@@ -350,13 +356,24 @@ pub fn move_file(
     destination: &Path,
     before_move: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
-    if node.directory {
-        return Err("Recoverable moves support files only".into());
+    if node.directory || node.links != 1 {
+        return Err("Select the folder containing all hard links".into());
     }
     validate_path(destination)?;
     validate_volume(destination)?;
     let file = open_confirmed(node, false)?;
     before_move()?;
+    rename_handle(&file, destination)?;
+    // Verify the destination while the source identity handle still prevents replacement.
+    if !snapshot(destination).is_ok_and(|current| current.identity == node.identity) {
+        return Err(format!(
+            "Rename completed but recovery destination could not be verified: {}",
+            destination.display()
+        ));
+    }
+    Ok(())
+}
+fn rename_handle(file: &File, destination: &Path) -> Result<()> {
     let name: Vec<u16> = destination.as_os_str().encode_wide().collect();
     let offset = std::mem::offset_of!(FILE_RENAME_INFO, FileName);
     let length = offset + (name.len() + 1) * std::mem::size_of::<u16>();
@@ -375,13 +392,6 @@ pub fn move_file(
         {
             return Err(winerr());
         }
-    }
-    // Verify the destination while the source identity handle still prevents replacement.
-    if !snapshot(destination).is_ok_and(|current| current.identity == node.identity) {
-        return Err(format!(
-            "Rename completed but recovery destination could not be verified: {}",
-            destination.display()
-        ));
     }
     Ok(())
 }
@@ -457,6 +467,121 @@ pub fn directory_security_for_test(path: &Path) -> Result<Vec<u16>> {
     DirectorySecurity::read(&file)?.text()
 }
 
+fn transaction() -> Result<OwnedHandle> {
+    use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
+    let transaction = unsafe {
+        CreateTransaction(
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            0,
+            0,
+            0,
+            0,
+            std::ptr::null(),
+        )
+    };
+    if transaction == INVALID_HANDLE_VALUE {
+        return Err(winerr());
+    }
+    let transaction = unsafe { OwnedHandle::from_raw_handle(transaction) };
+    Ok(transaction)
+}
+
+pub fn link_groups(nodes: &[Node]) -> Result<Vec<Vec<&Node>>> {
+    let mut groups = std::collections::HashMap::<Identity, Vec<&Node>>::new();
+    for node in nodes.iter().filter(|n| n.links > 1) {
+        groups.entry(node.identity).or_default().push(node);
+    }
+    for group in groups.values() {
+        let first = group[0];
+        if group.iter().any(|n| n.links as usize != group.len())
+            || group
+                .iter()
+                .map(|n| &n.path)
+                .collect::<std::collections::HashSet<_>>()
+                .len()
+                != group.len()
+        {
+            return Err(format!("Hard-linked file: only {} of {} names verified inside this item. Outside or changed link: {}",group.len(),first.links,first.path.display()));
+        }
+    }
+    Ok(groups.into_values().collect())
+}
+
+// All names of a file change together. Dropping an uncommitted transaction aborts it.
+pub(crate) fn change_links(nodes: &[Node], destination: Option<(&Path, &Path)>) -> Result<()> {
+    let groups = link_groups(nodes)?;
+    if groups.is_empty() {
+        return Ok(());
+    }
+    let tx = transaction()?;
+    for group in groups {
+        for (index, node) in group.into_iter().enumerate() {
+            let wide: Vec<_> = node.path.as_os_str().encode_wide().chain([0]).collect();
+            let raw = unsafe {
+                CreateFileTransactedW(
+                    wide.as_ptr(),
+                    FILE_READ_ATTRIBUTES | DELETE,
+                    FILE_SHARE_READ,
+                    std::ptr::null(),
+                    OPEN_EXISTING,
+                    FILE_FLAG_OPEN_REPARSE_POINT,
+                    std::ptr::null_mut(),
+                    tx.as_raw_handle(),
+                    std::ptr::null(),
+                    std::ptr::null(),
+                )
+            };
+            if raw == windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE {
+                return Err(format!(
+                    "Hard link lock {}: {}",
+                    node.path.display(),
+                    winerr()
+                ));
+            }
+            let file = unsafe { File::from_raw_handle(raw) };
+            let current = node_from_handle(&node.path, &file)?;
+            let mut expected = node.clone();
+            if destination.is_none() {
+                expected.links -= index as u32;
+            }
+            if current != expected || current.attributes & FILE_ATTRIBUTE_READONLY != 0 {
+                return Err(format!(
+                    "Hard link changed: {} ({} vs {})",
+                    node.path.display(),
+                    current.links,
+                    expected.links
+                ));
+            }
+            if let Some((source, root)) = destination {
+                let target = root.join(node.path.strip_prefix(source).map_err(error)?);
+                rename_handle(&file, &target).map_err(|e| format!("Hard link rename: {e}"))?;
+            } else {
+                mark_disposition(&file)?;
+            }
+        }
+    }
+    if unsafe { CommitTransaction(tx.as_raw_handle()) } == 0 {
+        return Err(winerr());
+    }
+    for node in nodes.iter().filter(|n| n.links > 1) {
+        if let Some((source, root)) = destination {
+            let target = root.join(node.path.strip_prefix(source).map_err(error)?);
+            let observed = snapshot(&target)?;
+            if observed.identity != node.identity || observed.links != node.links {
+                return Err(format!("Cannot verify retained link: {}", target.display()));
+            }
+        } else if !std::fs::symlink_metadata(&node.path)
+            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+        {
+            return Err(format!(
+                "Cannot verify link removal: {}",
+                node.path.display()
+            ));
+        }
+    }
+    Ok(())
+}
 pub fn tree_snapshot(root: &Path) -> Result<Vec<Node>> {
     let mut nodes = Vec::new();
     let mut pending = vec![root.to_owned()];
@@ -470,6 +595,7 @@ pub fn tree_snapshot(root: &Path) -> Result<Vec<Node>> {
         nodes.push(node);
     }
     nodes.sort_by(|a, b| a.path.cmp(&b.path));
+    link_groups(&nodes)?;
     Ok(nodes)
 }
 
@@ -546,7 +672,11 @@ pub fn move_tree(
             mirrors.push((copy, mirror, true));
         }
     }
-    for node in order.iter().filter(|node| !node.directory) {
+    change_links(nodes, Some((source, destination)))?;
+    for node in order
+        .iter()
+        .filter(|node| !node.directory && node.links == 1)
+    {
         let target = destination.join(node.path.strip_prefix(source).map_err(error)?);
         move_file(node, &target, || Ok(()))
             .map_err(|e| format!("Move file {}: {e}", node.path.display()))?;
@@ -596,21 +726,7 @@ fn remove_empty_transactional(
     after_lock: impl FnOnce(&File) -> Result<()>,
 ) -> Result<()> {
     use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
-    let transaction = unsafe {
-        CreateTransaction(
-            std::ptr::null_mut(),
-            std::ptr::null_mut(),
-            0,
-            0,
-            0,
-            0,
-            std::ptr::null(),
-        )
-    };
-    if transaction == INVALID_HANDLE_VALUE {
-        return Err(winerr());
-    }
-    let transaction = unsafe { OwnedHandle::from_raw_handle(transaction) };
+    let transaction = transaction()?;
     let result = (|| {
         let wide: Vec<u16> = expected.path.as_os_str().encode_wide().chain([0]).collect();
         let raw = unsafe {
@@ -702,8 +818,12 @@ pub fn permanent(nodes: &[Node], validate: impl FnOnce() -> Result<()>) -> Resul
     for node in order.iter().filter(|node| !node.directory) {
         drop(open_confirmed(node, false).map_err(|e| format!("Skipped: {e}"))?);
     }
-    let mut removed = 0;
-    for node in order.iter().filter(|node| !node.directory) {
+    change_links(nodes, None)?;
+    let mut removed = nodes.iter().filter(|n| n.links > 1).count();
+    for node in order
+        .iter()
+        .filter(|node| !node.directory && node.links == 1)
+    {
         let result = open_confirmed(node, false).and_then(|file| dispose(&node.path, file));
         if let Err(e) = result {
             return Err(format!(

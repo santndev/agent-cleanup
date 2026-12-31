@@ -920,6 +920,37 @@ impl App {
                 matches.then_some(index)
             })
             .collect();
+        if let Some(blocked) = visible
+            .iter()
+            .map(|i| &self.entries[*i])
+            .find(|e| e.error.is_some() && !self.outcomes.contains_key(&e.path))
+        {
+            egui::Frame::new()
+                .fill(ui.visuals().faint_bg_color)
+                .inner_margin(7)
+                .show(ui, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.colored_label(ui.visuals().error_fg_color, "Blocked");
+                        ui.strong(
+                            blocked
+                                .path
+                                .file_name()
+                                .unwrap_or_default()
+                                .to_string_lossy(),
+                        );
+                        if ui.button("View details").clicked() {
+                            self.details = Some(blocked.path.clone());
+                        }
+                    });
+                    ui.add(egui::Label::new(blocked.error.as_deref().unwrap_or_default()).wrap());
+                });
+        }
+        if idle && visible.len() == 1 {
+            let e = &self.entries[visible[0]];
+            if e.error.is_none() && !e.recommended && !e.selected {
+                ui.label("Manual review required. Check the box beside the item to enable Review selected.");
+            }
+        }
         if visible.is_empty() {
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() * 0.17).min(50.));
@@ -1072,6 +1103,24 @@ impl App {
                                 );
                             });
                             table_cell(ui, columns[3], 36., |ui| {
+                                if label == "Blocked" {
+                                    if ui
+                                        .add(
+                                            egui::Label::new(
+                                                egui::RichText::new(&detail)
+                                                    .color(ui.visuals().error_fg_color),
+                                            )
+                                            .truncate()
+                                            .sense(egui::Sense::click()),
+                                        )
+                                        .on_hover_text(&detail)
+                                        .clicked()
+                                    {
+                                        self.details = Some(e.path.clone());
+                                    }
+                                    ui.small("Click for full reason");
+                                    return;
+                                }
                                 let (category, reason) =
                                     e.reason.split_once(" | ").unwrap_or(("", &e.reason));
                                 if ui
@@ -1239,6 +1288,9 @@ impl App {
                             ui.separator();
                         }
                     });
+                if entries.iter().any(|e| e.stamp.as_ref().is_some_and(|s|s.descendants.iter().any(|n| n.links>1))) {
+                    ui.label("All hard link names are inside their selected folder. Shared file data is counted once.");
+                }
                 if self.permanent {
                     ui.checkbox(
                         &mut self.acknowledge,
@@ -1282,8 +1334,9 @@ impl App {
         self.poll();
         if was_loading && self.rx.is_none() && !self.manifests.is_empty() {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(format!(
-                "AgentCleanup | Proposal | {} items",
-                self.entries.len()
+                "AgentCleanup | Proposal | {} item{}",
+                self.entries.len(),
+                if self.entries.len() == 1 { "" } else { "s" }
             )));
         }
         let idle = self.rx.is_none() && self.review.is_none() && self.restore_review.is_none();

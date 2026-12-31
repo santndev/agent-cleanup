@@ -58,7 +58,10 @@ warning.
 ## Recovery
 
 Recoverable mode keeps files on the same fixed NTFS volume, in protected
-sibling recovery folders. It preserves file identities, restores nested
+recovery folders. Workspace items use sibling folders. For Store-packaged
+LocalAppData caches, recovery is under the user profile outside AppData, and
+the operation is blocked if the profile and cache are on different volumes.
+It preserves file identities, restores nested
 folders including empty directories, and checks directory security and
 timestamps. Choose **Restore retained item** in a report or **Restore file /
 Restore folder** in the toolbar, review the exact contents and confirm.

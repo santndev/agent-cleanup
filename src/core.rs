@@ -14,7 +14,7 @@ use std::{
 };
 use windows_sys::Win32::{
     Storage::FileSystem::GetDiskFreeSpaceExW,
-    UI::Shell::{SHGetFolderPathW, CSIDL_LOCAL_APPDATA},
+    UI::Shell::{SHGetFolderPathW, CSIDL_LOCAL_APPDATA, CSIDL_PROFILE},
 };
 
 pub type Result<T> = std::result::Result<T, String>;
@@ -96,7 +96,7 @@ fn normalized(p: &Path) -> Result<PathBuf> {
     windows_fs::validate_path(&plain)?;
     Ok(plain)
 }
-fn key(p: &Path) -> String {
+pub(crate) fn key(p: &Path) -> String {
     p.to_string_lossy().to_lowercase()
 }
 fn inside(p: &Path, root: &Path) -> bool {
@@ -123,18 +123,24 @@ fn protected_path(p: &Path, local_cache: bool) -> bool {
                 )
         })
 }
-const LOCAL_CACHE_FOLDERS: [(&str, &str); 4] = [
+pub(crate) const LOCAL_CACHE_FOLDERS: [(&str, &str); 4] = [
     ("go-build", "Regenerable Go build cache"),
     ("npm-cache", "Regenerable npm download cache"),
     ("pip\\Cache", "Regenerable pip download and wheel cache"),
     ("Temp\\node-compile-cache", "Regenerable Node compile cache"),
 ];
 pub fn local_app_data() -> Result<PathBuf> {
+    known_folder(CSIDL_LOCAL_APPDATA as i32)
+}
+pub(crate) fn user_profile() -> Result<PathBuf> {
+    known_folder(CSIDL_PROFILE as i32)
+}
+fn known_folder(folder: i32) -> Result<PathBuf> {
     let mut path = [0u16; 260];
     let code = unsafe {
         SHGetFolderPathW(
             std::ptr::null_mut(),
-            CSIDL_LOCAL_APPDATA as i32,
+            folder,
             std::ptr::null_mut(),
             0,
             path.as_mut_ptr(),
@@ -796,17 +802,26 @@ mod tests {
             fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
         }
         let mut length = 0;
-        assert_eq!(unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) }, 122);
-        let result_path = PathBuf::from(std::env::var_os("AGENTCLEANUP_MSIX_PROBE_RESULT").unwrap());
+        assert_eq!(
+            unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) },
+            122
+        );
+        let result_path =
+            PathBuf::from(std::env::var_os("AGENTCLEANUP_MSIX_PROBE_RESULT").unwrap());
         let result = std::panic::catch_unwind(|| {
             let local = local_app_data().unwrap();
             let relative = std::env::var("AGENTCLEANUP_MSIX_PROBE_CACHE")
                 .unwrap_or_else(|_| "Temp\\node-compile-cache".into());
-            assert!(LOCAL_CACHE_FOLDERS.iter().any(|(path, _)| *path == relative));
+            assert!(LOCAL_CACHE_FOLDERS
+                .iter()
+                .any(|(path, _)| *path == relative));
             let cache = local.join(relative);
             match action.as_str() {
                 "retain" | "permanent" => {
-                    assert_eq!(fs::read(cache.join("agentcleanup-fixture.txt")).unwrap(), b"synthetic cache fixture");
+                    assert_eq!(
+                        fs::read(cache.join("agentcleanup-fixture.txt")).unwrap(),
+                        b"synthetic cache fixture"
+                    );
                     let entry = inspect(&local, &cache, "MSIX test fixture".into());
                     assert!(entry.error.is_none(), "{:?}", entry.error);
                     match delete(&entry, action == "permanent").unwrap() {
@@ -816,9 +831,13 @@ mod tests {
                     }
                 }
                 "restore" => {
-                    let source = PathBuf::from(std::env::var_os("AGENTCLEANUP_MSIX_PROBE_SOURCE").unwrap());
+                    let source =
+                        PathBuf::from(std::env::var_os("AGENTCLEANUP_MSIX_PROBE_SOURCE").unwrap());
                     let review = crate::recycle::review_restore(&source).unwrap();
-                    crate::recycle::restore_reviewed(&review).unwrap().display().to_string()
+                    crate::recycle::restore_reviewed(&review)
+                        .unwrap()
+                        .display()
+                        .to_string()
                 }
                 "races" => {
                     handle_recovery_denies_source_replacement_and_moves_folder();
@@ -827,7 +846,10 @@ mod tests {
                     "race and ACL tests passed".to_owned()
                 }
                 "proposal" => {
-                    let proposal = local.join("WorkspaceCleanup").join("proposals").join("managed-msix-probe.json");
+                    let proposal = local
+                        .join("WorkspaceCleanup")
+                        .join("proposals")
+                        .join("managed-msix-probe.json");
                     assert!(crate::storage::pin_proposal(&proposal).unwrap().is_some());
                     "external proposal pinned".to_owned()
                 }
@@ -837,8 +859,11 @@ mod tests {
         match result {
             Ok(value) => fs::write(result_path, format!("OK\n{value}")).unwrap(),
             Err(error) => {
-                let message = error.downcast_ref::<String>().map(String::as_str)
-                    .or_else(|| error.downcast_ref::<&str>().copied()).unwrap_or("panic");
+                let message = error
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| error.downcast_ref::<&str>().copied())
+                    .unwrap_or("panic");
                 fs::write(result_path, format!("ERROR\n{message}")).unwrap();
                 std::panic::resume_unwind(error);
             }

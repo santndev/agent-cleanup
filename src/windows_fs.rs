@@ -284,6 +284,9 @@ pub fn snapshot(path: &Path) -> Result<Node> {
     )?;
     node_from_handle(path, &file)
 }
+pub fn same_volume(first: &Path, second: &Path) -> Result<bool> {
+    Ok(snapshot(first)?.identity.volume == snapshot(second)?.identity.volume)
+}
 pub fn ancestors(path: &Path) -> Result<Vec<Anchor>> {
     let parents: Vec<_> = path.ancestors().skip(1).collect();
     parents

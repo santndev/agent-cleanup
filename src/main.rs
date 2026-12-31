@@ -810,7 +810,7 @@ impl App {
                                 );
                             ui.radio_value(&mut self.permanent, false, "Recoverable")
                                 .on_hover_text(
-                                    "Retain reviewed files and folders in a protected sibling recovery folder; disk space is unchanged.",
+                                    "Retain reviewed files and folders in a recovery folder on the same volume; disk space is unchanged.",
                                 );
                         });
                     });

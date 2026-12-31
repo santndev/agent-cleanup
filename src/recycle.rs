@@ -1,4 +1,7 @@
-use crate::{core::Result, windows_fs};
+use crate::{
+    core::{self, Result},
+    windows_fs,
+};
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -13,13 +16,37 @@ pub fn is_recovery_name(name: &str) -> bool {
     name.to_ascii_lowercase().starts_with(PREFIX)
 }
 
-fn receipt_folder(parent: &Path, name: &std::ffi::OsStr) -> Result<PathBuf> {
+#[link(name = "kernel32")]
+extern "system" {
+    fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
+}
+
+fn packaged_cache(source: &Path) -> Result<Option<usize>> {
+    let mut length = 0;
+    match unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) } {
+        15700 => return Ok(None), // APPMODEL_ERROR_NO_PACKAGE
+        122 => {}
+        code => return Err(format!("Could not determine package identity: {code}")),
+    }
+    let local = core::local_app_data()?;
+    Ok(core::LOCAL_CACHE_FOLDERS
+        .iter()
+        .position(|(relative, _)| core::key(source) == core::key(&local.join(relative))))
+}
+
+fn receipt_folder(parent: &Path, name: &std::ffi::OsStr, cache: Option<usize>) -> Result<PathBuf> {
     let now = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
         .as_nanos();
     let seq = NEXT.fetch_add(1, Ordering::Relaxed);
-    let folder = parent.join(format!("{PREFIX}{now:x}-{:x}-{seq:x}", std::process::id()));
+    let suffix = cache
+        .map(|index| format!("-appdata-{index}"))
+        .unwrap_or_default();
+    let folder = parent.join(format!(
+        "{PREFIX}{now:x}-{:x}-{seq:x}{suffix}",
+        std::process::id()
+    ));
     windows_fs::validate_path(&folder.join(name))?;
     fs::create_dir(&folder).map_err(|e| e.to_string())?;
     Ok(folder)
@@ -38,7 +65,21 @@ pub fn recycle(
         .ok_or("Missing reviewed root")?;
     let parent = source.parent().ok_or("Missing original parent")?;
     let name = source.file_name().ok_or("Missing original file name")?;
-    let folder = receipt_folder(parent, name)?;
+    let cache = packaged_cache(source)?;
+    let recovery_parent = if cache.is_some() {
+        core::user_profile()?
+    } else {
+        parent.to_path_buf()
+    };
+    let anchors = windows_fs::ancestors(&recovery_parent.join("agentcleanup-recovery-anchor"))?;
+    let _recovery_parents = windows_fs::pin_ancestors(&anchors)?;
+    if cache.is_some() && !windows_fs::same_volume(parent, &recovery_parent)? {
+        return Err(
+            "Recoverable cache cleanup requires the profile and cache on the same NTFS volume"
+                .into(),
+        );
+    }
+    let folder = receipt_folder(&recovery_parent, name, cache)?;
     let receipt = windows_fs::snapshot(&folder)?;
     let destination = folder.join(name);
     let result = (|| {
@@ -76,7 +117,33 @@ fn receipt_root(source: &Path) -> Result<&Path> {
 pub fn restore_destination(source: &Path) -> Result<PathBuf> {
     let folder = receipt_root(source)?;
     let parent = folder.parent().ok_or("Missing original parent")?;
-    let target = parent.join(source.strip_prefix(folder).map_err(|e| e.to_string())?);
+    let relative = source.strip_prefix(folder).map_err(|e| e.to_string())?;
+    let folder_name = folder
+        .file_name()
+        .ok_or("Missing recovery folder name")?
+        .to_string_lossy();
+    let target = if let Some((_, index)) = folder_name.rsplit_once("-appdata-") {
+        let index: usize = index.parse().map_err(|_| "Invalid cache recovery folder")?;
+        let (cache, _) = core::LOCAL_CACHE_FOLDERS
+            .get(index)
+            .ok_or("Invalid cache recovery folder")?;
+        if core::key(parent) != core::key(&core::user_profile()?) {
+            return Err("Cache recovery folder is outside the user profile".into());
+        }
+        let destination = core::local_app_data()?.join(cache);
+        let name = destination.file_name().ok_or("Missing cache name")?;
+        let mut parts = relative.components();
+        if !parts.next().is_some_and(|part| {
+            part.as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&name.to_string_lossy())
+        }) {
+            return Err("Cache recovery name does not match its destination".into());
+        }
+        destination.join(parts.as_path())
+    } else {
+        parent.join(relative)
+    };
     windows_fs::validate_path(&target)?;
     Ok(target)
 }

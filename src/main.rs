@@ -575,6 +575,10 @@ impl App {
             format!("{count} loaded sources")
         }
     }
+    fn copy_agent_prompt(&mut self, ctx: &egui::Context) {
+        ctx.copy_text("Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.".into());
+        self.status = "Prompt copied. Paste it into your coding agent.".into();
+    }
     fn show_toolbar(&mut self, ctx: &egui::Context, idle: bool) {
         if self.brand.is_none() {
             let icon = eframe::icon_data::from_png_bytes(include_bytes!(
@@ -624,16 +628,17 @@ impl App {
                     });
                 });
                 ui.horizontal_wrapped(|ui| {
-                    if ui
-                        .add_enabled(idle, primary_button("Import JSON", idle))
-                        .clicked()
+                    if (!self.manifests.is_empty()
+                        || !self.roots.is_empty()
+                        || !self.entries.is_empty())
+                        && ui
+                            .add_enabled(
+                                idle,
+                                primary_button("Copy prompt for my coding agent", idle),
+                            )
+                            .clicked()
                     {
-                        if let Some(path) = rfd::FileDialog::new()
-                            .add_filter("Proposal", &["json"])
-                            .pick_file()
-                        {
-                            self.load(path, true);
-                        }
+                        self.copy_agent_prompt(ctx);
                     }
                     if ui
                         .add_enabled(idle, egui::Button::new("Choose workspace"))
@@ -641,19 +646,6 @@ impl App {
                     {
                         if let Some(path) = rfd::FileDialog::new().pick_folder() {
                             self.load(path, false);
-                        }
-                    }
-                    #[cfg(not(feature = "store"))]
-                    if ui
-                        .add_enabled(idle, egui::Button::new("Local caches"))
-                        .on_hover_text(
-                            "Scan supported developer caches in your LocalAppData folder",
-                        )
-                        .clicked()
-                    {
-                        match core::local_app_data() {
-                            Ok(path) => self.load(path, false),
-                            Err(error) => self.status = error,
                         }
                     }
                     if ui
@@ -678,6 +670,33 @@ impl App {
                                 ui.close_menu();
                                 if let Some(path) = rfd::FileDialog::new().pick_folder() {
                                     self.prepare_restore(path);
+                                }
+                            }
+                        });
+                    });
+                    ui.add_enabled_ui(idle, |ui| {
+                        ui.menu_button("More actions", |ui| {
+                            if ui.button("Import JSON").clicked() {
+                                ui.close_menu();
+                                if let Some(path) = rfd::FileDialog::new()
+                                    .add_filter("Proposal", &["json"])
+                                    .pick_file()
+                                {
+                                    self.load(path, true);
+                                }
+                            }
+                            #[cfg(not(feature = "store"))]
+                            if ui
+                                .button("Local caches")
+                                .on_hover_text(
+                                    "Scan supported developer caches in your LocalAppData folder",
+                                )
+                                .clicked()
+                            {
+                                ui.close_menu();
+                                match core::local_app_data() {
+                                    Ok(path) => self.load(path, false),
+                                    Err(error) => self.status = error,
                                 }
                             }
                         });
@@ -1019,28 +1038,47 @@ impl App {
             ui.vertical_centered(|ui| {
                 ui.add_space((ui.available_height() * 0.13).clamp(16., 64.));
                 if self.entries.is_empty() && self.manifests.is_empty() && self.roots.is_empty() {
-                    if let Some(brand) = &self.brand { ui.image((brand.id(), egui::vec2(84.,84.))); }
+                    if let Some(brand) = &self.brand {
+                        ui.image((brand.id(), egui::vec2(84., 84.)));
+                    }
                     ui.add_space(8.);
                     ui.heading("Review cleanup with your AI agent");
-                    ui.label(egui::RichText::new("Prepare a proposal, review the files, and confirm once.").color(muted_color(ui)));
+                    ui.label(
+                        egui::RichText::new(
+                            "Prepare a proposal, review the files, and confirm once.",
+                        )
+                        .color(muted_color(ui)),
+                    );
                     ui.add_space(16.);
-                    if ui.add_enabled(idle, primary_button("Copy prompt for my coding agent", idle)).clicked() {
-                        ui.ctx().copy_text("Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.".into());
-                        self.status = "Prompt copied. Paste it into your coding agent.".into();
+                    if ui
+                        .add_enabled(
+                            idle,
+                            primary_button("Copy prompt for my coding agent", idle),
+                        )
+                        .clicked()
+                    {
+                        self.copy_agent_prompt(ui.ctx());
                     }
                     ui.add_space(5.);
-                    ui.label(egui::RichText::new("Paste into Codex, Claude Code or another local coding agent.").small().color(muted_color(ui)));
-                    ui.add_space(10.);
-                    if ui.add_enabled(idle, egui::Button::new("Import JSON proposal")).clicked() {
-                        if let Some(path) = rfd::FileDialog::new().add_filter("Proposal", &["json"]).pick_file() { self.load(path,true); }
-                    }
-                    ui.add_space(4.);
-                    if ui.add_enabled(idle, egui::Button::new("Scan a workspace")).clicked() {
-                        if let Some(path) = rfd::FileDialog::new().pick_folder() { self.load(path,false); }
-                    }
+                    ui.label(
+                        egui::RichText::new(
+                            "Paste into Codex, Claude Code or another local coding agent.",
+                        )
+                        .small()
+                        .color(muted_color(ui)),
+                    );
+                    ui.add_space(12.);
+                    ui.small("You can also choose a workspace manually from the toolbar.");
                 } else {
-                    ui.heading(if self.entries.is_empty() {"No remaining items"} else {"No matching items"});
-                    ui.label(egui::RichText::new("Choose another workspace or adjust filters.").color(muted_color(ui)));
+                    ui.heading(if self.entries.is_empty() {
+                        "No remaining items"
+                    } else {
+                        "No matching items"
+                    });
+                    ui.label(
+                        egui::RichText::new("Choose another workspace or adjust filters.")
+                            .color(muted_color(ui)),
+                    );
                 }
             });
             return;
@@ -1724,8 +1762,8 @@ mod selection_tests {
                 let output = render(&mut app);
                 for label in [
                     "Copy prompt for my coding agent",
-                    "Import JSON proposal",
-                    "Scan a workspace",
+                    "Choose workspace",
+                    "More actions",
                     "Restore from recovery",
                 ] {
                     check(&output, label);
@@ -1735,6 +1773,9 @@ mod selection_tests {
                 let _ = render(&mut app);
                 let output = render(&mut app);
                 for label in [
+                    "Copy prompt for my coding agent",
+                    "Choose workspace",
+                    "More actions",
                     "Select All",
                     "Filters",
                     "File / folder",

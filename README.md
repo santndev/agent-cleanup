@@ -18,7 +18,7 @@ with NTFS safeguards and recovery. Free, open source, and built with Rust and eg
 
 Give your local Windows coding agent this single prompt:
 
-> Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.
+> Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. If AgentCleanup is not installed, download the official portable release, verify its SHA-256 and launch it. Analyze read-only, create a proposal and open it for my review. Stop before confirming cleanup.
 
 See the [AI Quickstart](AI-QUICKSTART.md) and [agent-readable index](llms.txt).
 No model-specific plugin or account is required.

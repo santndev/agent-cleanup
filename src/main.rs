@@ -637,7 +637,7 @@ impl App {
         }
     }
     fn copy_agent_prompt(&mut self, ctx: &egui::Context) {
-        ctx.copy_text("Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. Analyze read-only and open one AgentCleanup proposal for me. Stop before confirmation.".into());
+        ctx.copy_text("Review this workspace for cleanup using https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md. If AgentCleanup is not installed, download the official portable release, verify its SHA-256 and launch it. Analyze read-only, create a proposal and open it for my review. Stop before confirming cleanup.".into());
         self.status = "Prompt copied. Paste it into your coding agent.".into();
     }
     fn show_source_actions(&mut self, ui: &mut egui::Ui, idle: bool) {

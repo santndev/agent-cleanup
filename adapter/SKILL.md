@@ -54,3 +54,5 @@ Start-Process -FilePath $exe -ArgumentList ('"' + $proposalPath + '"')
 ```
 
 Keep the application visible for user interaction. If there are no suitable candidates, report the checked scope and stop without opening an empty review.
+
+For NTFS hard-linked build outputs, propose a containing directory only when all links are within the selected item. The app independently verifies the complete link group and counts shared data once. Use Recoverable for items that may need restoration. To open a retained file or directory for review, use the verified beta.3 or later executable with `--review-restore "<absolute retained path>"`. The user must press Confirm restore directly.

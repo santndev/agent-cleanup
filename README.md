@@ -25,13 +25,13 @@ No model-specific plugin or account is required.
 
 ## From proposal to recovery
 
-In the development build, **Copy prompt for my coding agent** copies the prompt above. Paste it into a coding agent with local Windows access. The agent provides a name, purpose and reasons. These are unverified claims. AgentCleanup independently checks the actual paths, Git status and filesystem before it recommends any selection.
+In portable beta.3, **Copy prompt for my coding agent** copies the prompt above. Paste it into a coding agent with local Windows access. The agent provides a name, purpose and reasons. These are unverified claims. AgentCleanup independently checks the actual paths, Git status and filesystem before it recommends any selection.
 
 1. Check the workspace, reasons and blocked items. Open **Review selected** to inspect the exact paths. Cancel to change the selection.
 2. Keep **Recoverable** selected and choose **Confirm Delete** only if you agree. Retained files still use disk space. Permanent deletion cannot be undone.
 3. Choose **Restore retained**, select the original path and check the destination. **Confirm restore** will not overwrite new files. Older builds offer **Restore retained item** in the report or the file and folder pickers.
 
-The Microsoft Store submission is pending review. It supports workspace cleanup only. The portable edition also supports four LocalAppData caches. The new proposal summary and recovery menu are in source and are not part of the pending submission or the previous beta.
+The Microsoft Store submission is pending review. It supports workspace cleanup only. The portable edition also supports four LocalAppData caches. The pending Store submission is version 0.2.3.0. Portable beta.3 includes the updated proposal and recovery interface.
 
 ## Get started with the portable beta
 
@@ -46,6 +46,18 @@ The beta executable includes Windows version metadata and is unsigned.
 Verify the release repository and checksum if Windows shows a reputation
 warning.
 
+## Hard links and recovery
+
+A selected directory may contain NTFS hard links, including Cargo build output. Every name of a linked file must be verified within that directory. AgentCleanup counts shared file data once, rechecks identity and link count, and uses a transaction for the related names. Recovery keeps the file identity and link relationships. Links outside the selected directory or changes after review block the operation. Use Rescan before retrying a failed operation.
+
+Open **Restore retained**, or launch a retained folder directly for review with:
+
+```powershell
+AgentCleanup.exe --review-restore "C:\path	o\.workspacecleanup-recovery-...older"
+```
+
+The user confirms restoration in the app.
+
 ## What it checks
 
 - Project-aware discovery for Node.js with a lockfile, Rust Cargo, Maven,
@@ -59,7 +71,7 @@ warning.
   Actual performance depends on disk, path depth and Git repositories.
 - Portable only. Supported LocalAppData developer caches are the exact Go, npm, pip and Node
   compile-cache directories.
-- Git tracked files, protected roots, hard links, reparse points, offline
+- Git tracked files, protected roots, incomplete hard link groups, reparse points, offline
   placeholders, unsupported volumes and ambiguous paths are blocked.
 - Recovery and permanent operations recheck reviewed NTFS identity and handle
   permissions. New unreviewed children remain untouched.

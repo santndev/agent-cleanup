@@ -1,3 +1,14 @@
+# AgentCleanup 0.2.0-beta.3
+
+- AI proposal context, copyable one-prompt workflow, clear blocked reasons and direct recovery menu.
+- Stable selection layout and explicit cleanup error feedback.
+- Full NTFS hard link groups within a selected directory are supported, with transactional operations and one count of shared data.
+- Preserve directory indexing attributes during recovery. Retain NTFS file identities and prevent restore collisions.
+- Open restore review via `--review-restore` and confirm in the app.
+- Verified on an actual Rust project: all 27 files recovered, both hard link names preserved, matching File ID and SHA-256, recovery receipt removed.
+
+Download the Windows x64 portable ZIP or standalone EXE and verify SHA256SUMS.txt. This beta is unsigned. The separate Store submission remains pending.
+
 # AgentCleanup 0.2.0-beta.2
 
 AgentCleanup is the new name for Workspace Cleanup. AI proposes, you approve, and AgentCleanup executes. This beta retains existing proposal and recovery compatibility.

@@ -1447,7 +1447,12 @@ impl App {
     }
 }
 fn main() -> eframe::Result {
-    let proposal = std::env::args_os().nth(1).map(PathBuf::from);
+    let mut args = std::env::args_os().skip(1);
+    let first = args.next();
+    let restore = first
+        .as_deref()
+        .is_some_and(|arg| arg == "--review-restore");
+    let proposal = if restore { args.next() } else { first }.map(PathBuf::from);
     eframe::run_native(
         "AgentCleanup",
         eframe::NativeOptions {
@@ -1469,7 +1474,9 @@ fn main() -> eframe::Result {
             theme(&cc.egui_ctx, true);
             let mut app = App::default();
             if let Some(path) = proposal {
-                if path
+                if restore {
+                    app.prepare_restore(path);
+                } else if path
                     .extension()
                     .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
                 {

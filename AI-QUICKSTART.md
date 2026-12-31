@@ -47,3 +47,7 @@ credentials or user files to obtain a cleanup proposal.
 
 This Markdown guide is model-agnostic. A chat-only or remote assistant without
 local Windows access cannot download and launch an executable on the user's PC.
+
+## Hard-linked build outputs
+
+Propose a directory containing every verified NTFS hard link name, not isolated linked files. App checks remain authoritative. Portable beta.3 counts shared bytes once and supports recoverable moves and restoration of complete groups.

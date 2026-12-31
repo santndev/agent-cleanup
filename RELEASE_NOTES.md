@@ -1,3 +1,14 @@
+# AgentCleanup 0.2.0-beta.4
+
+- New AI-native brand and Windows icon.
+- One-prompt entry point, adaptive right-aligned toolbar, secondary import menu, and consistent dark/light themes.
+- Click data cells to select; explicit Details and Open containing folder actions in each row.
+- Redesigned review, recovery and operation report dialogs, with clear permanent deletion warnings and required acknowledgements.
+- Improved layout at the minimum window size and stable selection controls.
+- Complete NTFS hard link groups and recoverable cleanup remain supported.
+
+Download the free Windows x64 portable ZIP or standalone EXE. Verify SHA256SUMS.txt. The portable beta is unsigned. A separate Microsoft Store update is subject to certification.
+
 # AgentCleanup 0.2.0-beta.3
 
 - AI proposal context, copyable one-prompt workflow, clear blocked reasons and direct recovery menu.
@@ -7,7 +18,7 @@
 - Open restore review via `--review-restore` and confirm in the app.
 - Verified on an actual Rust project: all 27 files recovered, both hard link names preserved, matching File ID and SHA-256, recovery receipt removed.
 
-Download the Windows x64 portable ZIP or standalone EXE and verify SHA256SUMS.txt. This beta is unsigned. The separate Store submission remains pending.
+Download the Windows x64 portable ZIP or standalone EXE and verify SHA256SUMS.txt. This beta is unsigned. The workspace-only Store edition is available free at https://apps.microsoft.com/detail/9NGD9ZVTHX1P.
 
 # AgentCleanup 0.2.0-beta.2
 

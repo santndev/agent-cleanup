@@ -892,12 +892,21 @@ impl App {
                 ui.colored_label(success_color(ui), "Recovery available");
                 ui.add_enabled_ui(idle, |ui| {
                     ui.menu_button("Restore retained", |ui| {
+                        ui.set_max_width(500.);
                         egui::ScrollArea::vertical()
                             .max_height(230.)
                             .show(ui, |ui| {
                                 for (original, outcome) in &self.outcomes {
                                     if let ItemOutcome::Retained(path) = outcome {
-                                        if ui.button(original.display().to_string()).clicked() {
+                                        if ui
+                                            .add_enabled(
+                                                path.exists(),
+                                                egui::Button::new(original.display().to_string())
+                                                    .wrap(),
+                                            )
+                                            .on_hover_text(original.display().to_string())
+                                            .clicked()
+                                        {
                                             restore = Some(path.clone());
                                             ui.close_menu();
                                         }
@@ -1287,6 +1296,9 @@ impl App {
         egui::Window::new("Item details")
             .open(&mut open)
             .default_width(510.)
+            .collapsible(false)
+            .fade_in(false)
+            .fade_out(false)
             .show(ctx, |ui| {
                 ui.heading(entry.path.file_name().unwrap_or_default().to_string_lossy());
                 ui.label(
@@ -1340,19 +1352,20 @@ impl App {
                 ui.heading(format!("{} {} · {}", entries.len(), if entries.len()==1 {"item"} else {"items"}, size(total)));
                 egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(8).inner_margin(10).show(ui, |ui| {
                     ui.set_min_width(ui.available_width());
-                    ui.strong(if self.permanent {"Permanent deletion"} else {"Recoverable cleanup"});
+                    ui.colored_label(if self.permanent {ui.visuals().error_fg_color} else {success_color(ui)}, if self.permanent {"Permanent deletion"} else {"Recoverable cleanup"});
                     ui.label(if self.permanent {"Selected files will be permanently removed."} else {"Retained files can be restored. Their disk space stays in use."});
                 });
                 ui.small("Estimated logical size. Actual free space is measured after cleanup.");
                 ui.separator();
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, true])
-                    .max_height((ctx.screen_rect().height() * 0.36).max(80.))
+                    .max_height((ctx.screen_rect().height() - 350.).clamp(62., 250.))
                     .show(ui, |ui| {
                         for e in entries {
                             ui.horizontal_wrapped(|ui| {
                                 ui.strong(e.path.file_name().unwrap_or_default().to_string_lossy());
                                 ui.label(egui::RichText::new(if e.recommended {"Recognized cache"} else {"Manual review"}).small().color(if e.recommended {success_color(ui)} else {muted_color(ui)}));
+                                if let Some(stamp)=&e.stamp {ui.small(size(stamp.bytes));}
                             });
                             ui.add(egui::Label::new(egui::RichText::new(e.path.display().to_string()).small().color(muted_color(ui))).wrap());
                             if let Some((_, reason)) = e.reason.split_once(" | ") {
@@ -1437,6 +1450,7 @@ impl App {
                 .open(&mut open)
                 .collapsible(false)
                 .default_width(700.)
+                .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .default_height((ctx.screen_rect().height() * 0.62).clamp(240., 430.))
                 .fade_in(false)
                 .fade_out(false)
@@ -1463,6 +1477,13 @@ impl App {
                             ctx.copy_text(self.report.join("\n"));
                         }
                     });
+                    if let Some(delta) = summary.net_change() {
+                        ui.small(format!(
+                            "Measured change: {}{}",
+                            if delta < 0 { "−" } else { "+" },
+                            size(delta.unsigned_abs().min(u64::MAX as u128) as u64)
+                        ));
+                    }
                     for (drive, before) in &summary.before {
                         let after = summary.after.get(drive).copied().flatten();
                         ui.small(format!(
@@ -1493,31 +1514,49 @@ impl App {
                                         ("Skipped", None, Some(error.as_str()))
                                     }
                                 };
-                                ui.horizontal_wrapped(|ui| {
-                                    ui.strong(
-                                        path.file_name().unwrap_or_default().to_string_lossy(),
-                                    );
-                                    ui.colored_label(status_color(ui, label), label);
-                                    if let Some(recovery) = &recovery {
-                                        if ui
-                                            .add_enabled(
-                                                idle && recovery.exists(),
-                                                egui::Button::new("Restore retained item"),
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.set_max_width((ui.available_width() - 155.).max(140.));
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.strong(
+                                                path.file_name()
+                                                    .unwrap_or_default()
+                                                    .to_string_lossy(),
+                                            );
+                                            ui.colored_label(status_color(ui, label), label);
+                                        });
+                                        ui.add(
+                                            egui::Label::new(
+                                                egui::RichText::new(path.display().to_string())
+                                                    .small()
+                                                    .color(muted_color(ui)),
                                             )
-                                            .clicked()
-                                        {
-                                            restore = Some(recovery.clone());
-                                        }
-                                    }
+                                            .wrap(),
+                                        );
+                                    });
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if let Some(recovery) = &recovery {
+                                                if recovery.exists() {
+                                                    if ui
+                                                        .add_enabled(
+                                                            idle,
+                                                            egui::Button::new(
+                                                                "Restore retained item",
+                                                            ),
+                                                        )
+                                                        .clicked()
+                                                    {
+                                                        restore = Some(recovery.clone());
+                                                    }
+                                                } else {
+                                                    ui.small("Recovery unavailable");
+                                                }
+                                            }
+                                        },
+                                    );
                                 });
-                                ui.add(
-                                    egui::Label::new(
-                                        egui::RichText::new(path.display().to_string())
-                                            .small()
-                                            .color(muted_color(ui)),
-                                    )
-                                    .wrap(),
-                                );
                                 if let Some(message) = message {
                                     ui.add(egui::Label::new(message).wrap());
                                 }
@@ -1545,34 +1584,52 @@ impl App {
             let mut confirm = false;
             let mut cancel = false;
             egui::Window::new("Review restore")
-                .default_width(620.)
+                .auto_sized()
                 .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
                 .collapsible(false)
+                .resizable(false)
+                .fade_in(false)
+                .fade_out(false)
                 .show(ctx, |ui| {
+                    ui.set_width(620.);
                     ui.heading(format!("{} objects to restore", review.nodes.len()));
-                    ui.strong("Original destination");
-                    ui.label(review.destination.display().to_string());
-                    ui.add_space(4.);
-                    ui.strong("Recovery location");
-                    ui.label(review.source.display().to_string());
-                    ui.small("Existing files will never be overwritten.");
-                    ui.separator();
-                    if !review.existing.is_empty() { ui.label(format!("Merge into {} existing reviewed folders; existing files stay untouched.", review.existing.len())); }
-                    egui::ScrollArea::vertical().max_height(220.).show_rows(ui, 20., review.nodes.len(), |ui, range| {
-                        for index in range {
-                            ui.label(review.nodes[index].path.display().to_string());
-                        }
+                    egui::Frame::new().fill(ui.visuals().faint_bg_color).corner_radius(8).inner_margin(10).show(ui, |ui| {
+                        ui.set_min_width(ui.available_width());
+                        ui.colored_label(success_color(ui), "Original destination");
+                        ui.add(egui::Label::new(review.destination.display().to_string()).wrap());
+                        if ui.small_button("Copy destination").clicked() {ctx.copy_text(review.destination.display().to_string());}
                     });
+                    ui.collapsing("Recovery source", |ui| {
+                        ui.add(egui::Label::new(review.source.display().to_string()).wrap());
+                    });
+                    ui.label("Existing files will never be overwritten.");
+                    if !review.existing.is_empty() { ui.label(format!("Merge into {} existing reviewed folders; existing files stay untouched.", review.existing.len())); }
+                    ui.separator();
+                    ui.strong("Contents to restore");
+                    egui::ScrollArea::vertical().auto_shrink([false,true])
+                        .max_height((ctx.screen_rect().height()-300.).clamp(60.,220.))
+                        .show(ui, |ui| {
+                            for node in &review.nodes {
+                                let relative = node.path.strip_prefix(&review.source).unwrap_or(&node.path);
+                                let label = if relative.as_os_str().is_empty() {review.source.file_name().unwrap_or_default().to_string_lossy().into_owned()} else {relative.display().to_string()};
+                                ui.horizontal_wrapped(|ui| {
+                                    ui.label(label).on_hover_text(node.path.display().to_string());
+                                    ui.small(if node.directory {"Folder".into()} else {size(node.bytes)});
+                                });
+                            }
+                        });
+                    ui.separator();
                     ui.horizontal(|ui| {
-                        confirm = ui.add(primary_button("Confirm restore", true)).clicked();
+                        ui.add_space((ui.available_width() - 210.).max(0.));
                         cancel = ui.button("Cancel").clicked();
+                        confirm = ui.add(primary_button("Confirm restore", true)).clicked();
                     });
                 });
             if confirm {
                 if let Some(review) = self.restore_review.take() {
                     self.begin_restore(review);
                 }
-            } else if cancel {
+            } else if cancel || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 self.restore_review = None;
             }
         }
@@ -1630,11 +1687,11 @@ mod selection_tests {
     #[test]
     fn layout_keeps_primary_controls_visible_in_both_themes() {
         for dark in [true, false] {
-            for width in [820., 1190.] {
+            for (width, height) in [(820., 480.), (1190., 630.)] {
                 let ctx = egui::Context::default();
                 theme(&ctx, dark);
                 let mut app = App::default();
-                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 630.));
+                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
                 let render = |app: &mut App| {
                     ctx.run(
                         egui::RawInput {

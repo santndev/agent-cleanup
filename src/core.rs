@@ -930,7 +930,21 @@ mod tests {
                     }
                     _ => None,
                 })
-                .unwrap_or_else(|| panic!("Missing {label}: {}", app.status));
+                .unwrap_or_else(|| {
+                    panic!(
+                        "Missing {label}: {} | {:?}",
+                        app.status,
+                        output
+                            .shapes
+                            .iter()
+                            .filter_map(|s| if let egui::Shape::Text(t) = &s.shape {
+                                Some(t.galley.text())
+                            } else {
+                                None
+                            })
+                            .collect::<Vec<_>>()
+                    )
+                });
             for pressed in [true, false] {
                 frame(
                     app,

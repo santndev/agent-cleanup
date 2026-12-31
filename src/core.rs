@@ -1082,6 +1082,7 @@ mod tests {
     fn tracked_and_nested_repository() {
         let s = Sandbox::new();
         assert!(Command::new("git")
+            .creation_flags(0x08000000)
             .arg("-C")
             .arg(&s.0)
             .arg("init")
@@ -1091,6 +1092,7 @@ mod tests {
             .success());
         let p = s.file("tracked.txt");
         assert!(Command::new("git")
+            .creation_flags(0x08000000)
             .arg("-C")
             .arg(&s.0)
             .args(["add", "tracked.txt"])
@@ -1122,6 +1124,7 @@ mod tests {
         let original = other.file("outside.txt");
         let link = s.0.join("junction");
         let output = Command::new("cmd.exe")
+            .creation_flags(0x08000000)
             .args(["/d", "/c", "mklink", "/J"])
             .arg(&link)
             .arg(&other.0)
@@ -1277,6 +1280,7 @@ mod tests {
         ];
         assert!(entries.iter().all(|e| e.error.is_none()));
         let user = Command::new("whoami")
+            .creation_flags(0x08000000)
             .args(["/user", "/fo", "csv", "/nh"])
             .output()
             .unwrap();
@@ -1285,6 +1289,7 @@ mod tests {
         assert!(sid.starts_with("S-1-"));
         let trustee = format!("*{sid}");
         let acl = Command::new("icacls")
+            .creation_flags(0x08000000)
             .arg(&denied)
             .arg("/deny")
             .arg(format!("{trustee}:(RD)"))
@@ -1300,6 +1305,7 @@ mod tests {
         impl Drop for Restore<'_> {
             fn drop(&mut self) {
                 let _ = Command::new("icacls")
+                    .creation_flags(0x08000000)
                     .arg(self.0)
                     .arg("/remove:d")
                     .arg(self.1)
@@ -1334,6 +1340,7 @@ mod tests {
     fn git_categories_and_protected_roots() {
         let s = Sandbox::new();
         assert!(Command::new("git")
+            .creation_flags(0x08000000)
             .arg("-C")
             .arg(&s.0)
             .arg("init")
@@ -1351,6 +1358,7 @@ mod tests {
         let nested = enclosing.join("nested");
         fs::create_dir(&nested).unwrap();
         assert!(Command::new("git")
+            .creation_flags(0x08000000)
             .arg("-C")
             .arg(&nested)
             .arg("init")
@@ -1428,6 +1436,7 @@ mod tests {
         let target = other.file("outside.txt");
         let link = local.join("go-build").join("junction");
         let output = Command::new("cmd.exe")
+            .creation_flags(0x08000000)
             .args(["/d", "/c", "mklink", "/J"])
             .arg(&link)
             .arg(&other.0)
@@ -1518,6 +1527,7 @@ mod tests {
         let replacement = s.0.join("replacement-parent");
         fs::rename(&parent, &replacement).unwrap();
         let junction = Command::new("cmd.exe")
+            .creation_flags(0x08000000)
             .args(["/d", "/c", "mklink", "/J"])
             .arg(&parent)
             .arg(&moved)
@@ -1846,6 +1856,7 @@ mod tests {
         fs::create_dir(&folder).unwrap();
         fs::write(folder.join("file.txt"), b"private").unwrap();
         let acl = Command::new("icacls")
+            .creation_flags(0x08000000)
             .arg(&folder)
             .arg("/inheritance:d")
             .output()
@@ -1894,6 +1905,7 @@ mod tests {
         let other = Sandbox::new();
         for repo in [&s, &other] {
             assert!(Command::new("git")
+                .creation_flags(0x08000000)
                 .arg("-C")
                 .arg(&repo.0)
                 .arg("init")
@@ -1904,6 +1916,7 @@ mod tests {
         }
         let file = s.file("tracked.txt");
         assert!(Command::new("git")
+            .creation_flags(0x08000000)
             .arg("-C")
             .arg(&s.0)
             .args(["add", "tracked.txt"])

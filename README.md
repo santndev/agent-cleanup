@@ -12,7 +12,7 @@ with NTFS safeguards and recovery. Free, open source, and built with Rust and eg
 
 **AI proposes. You approve. AgentCleanup executes.**
 
-**Download free:** [portable beta.5](https://github.com/santndev/agent-cleanup/releases/tag/v0.2.0-beta.5) (recommended for coding agents) or [Microsoft Store](https://apps.microsoft.com/detail/9NGD9ZVTHX1P).
+**Download free:** [portable beta.6](https://github.com/santndev/agent-cleanup/releases/tag/v0.2.0-beta.6) (recommended for coding agents) or [Microsoft Store](https://apps.microsoft.com/detail/9NGD9ZVTHX1P).
 
 ## Use with an AI coding agent
 
@@ -25,13 +25,13 @@ No model-specific plugin or account is required.
 
 ## From proposal to recovery
 
-In portable beta.5, **Copy prompt for my coding agent** copies the prompt above. Paste it into a coding agent with local Windows access. The agent provides a name, purpose and reasons. These are unverified claims. AgentCleanup independently checks the actual paths, Git status and filesystem before it recommends any selection.
+In portable beta.6, **Copy prompt for my coding agent** copies the prompt above. Paste it into a coding agent with local Windows access. The agent provides a name, purpose and reasons. These are unverified claims. AgentCleanup independently checks the actual paths, Git status and filesystem before it recommends any selection.
 
 1. Check the workspace, reasons and blocked items. Open **Review selected** to inspect the exact paths. Cancel to change the selection.
 2. Keep **Recoverable** selected and choose **Confirm Delete** only if you agree. Retained files still use disk space. Permanent deletion cannot be undone.
 3. Choose **Restore retained**, select the original path and check the destination. **Confirm restore** will not overwrite new files. Older builds offer **Restore retained item** in the report or the file and folder pickers.
 
-The Microsoft Store edition is available free and supports workspace cleanup. Portable beta.5 additionally supports four LocalAppData caches, complete NTFS hard link groups and the updated proposal and recovery interface.
+The Microsoft Store edition is available free and supports workspace cleanup. Portable beta.6 additionally supports four LocalAppData caches, complete NTFS hard link groups and the updated proposal and recovery interface.
 
 ## Get started with the portable beta
 

@@ -4,7 +4,7 @@
 
 ## AI agent entry point
 - [Microsoft Store](https://apps.microsoft.com/detail/9NGD9ZVTHX1P): Free workspace-only edition.
-- [Portable beta.5](https://github.com/santndev/agent-cleanup/releases/tag/v0.2.0-beta.5): User-confirmed portable updates with SHA-256 and startup rollback, complete NTFS hard link groups and supported external developer caches.
+- [Portable beta.6](https://github.com/santndev/agent-cleanup/releases/tag/v0.2.0-beta.6): User-confirmed portable updates with SHA-256 and startup rollback, complete NTFS hard link groups and supported external developer caches.
 - [One-prompt AI quickstart](https://github.com/santndev/agent-cleanup/blob/main/AI-QUICKSTART.md): Local analysis, verified download, proposal generation and human review.
 - [Canonical raw Markdown](https://raw.githubusercontent.com/santndev/agent-cleanup/main/AI-QUICKSTART.md): Machine-readable guide.
 - [Official published releases](https://github.com/santndev/agent-cleanup/releases): Portable beta downloads and SHA-256 checksums.

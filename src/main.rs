@@ -1868,11 +1868,18 @@ fn main() -> eframe::Result {
         .as_deref()
         .is_some_and(|arg| arg == "--review-restore");
     let proposal = if restore { args.next() } else { first }.map(PathBuf::from);
+    #[cfg(not(feature = "store"))]
+    let mut graphics = eframe::egui_wgpu::WgpuConfiguration::default();
+    #[cfg(not(feature = "store"))]
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut graphics.wgpu_setup {
+        setup.instance_descriptor.backends = wgpu::Backends::DX12;
+    }
     eframe::run_native(
         "AgentCleanup",
         eframe::NativeOptions {
-            #[cfg(feature = "store")]
             renderer: eframe::Renderer::Wgpu,
+            #[cfg(not(feature = "store"))]
+            wgpu_options: graphics,
             viewport: egui::ViewportBuilder::default()
                 .with_icon(
                     eframe::icon_data::from_png_bytes(include_bytes!(

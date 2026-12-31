@@ -1,3 +1,11 @@
+# AgentCleanup 0.2.0-beta.6
+
+- Portable Windows GUI uses DirectX 12, including systems whose OpenGL implementation is older than 2.0. Support on Windows Server 2022 and WARP remains to be verified on the target system.
+- The copied agent prompt now explicitly requests an official portable download and SHA-256 verification when AgentCleanup is absent.
+- Test subprocesses run without opening console windows.
+
+Windows x64 portable prerelease. Verify SHA256SUMS.txt before running. The executable is unsigned. Previous beta.5 portable builds can offer this update for user confirmation.
+
 # AgentCleanup 0.2.0-beta.5
 
 - Portable-first distribution, with automatic release checks at standalone startup and manual checks under More actions.

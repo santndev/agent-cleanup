@@ -346,6 +346,7 @@ mod tests {
     #[test]
     fn failed_child_rolls_back() {
         let mut child = Command::new("cmd.exe")
+            .creation_flags(0x08000000)
             .args(["/C", "exit", "17"])
             .spawn()
             .unwrap();
@@ -382,6 +383,7 @@ mod tests {
         let _ = fs::remove_file(&marker);
         assert!(startup.is_ok(), "{startup:?}");
         let mut failing = Command::new("cmd.exe")
+            .creation_flags(0x08000000)
             .args(["/C", "exit", "17"])
             .spawn()
             .unwrap();

@@ -495,6 +495,57 @@ fn table_cell(ui: &mut egui::Ui, width: f32, height: f32, contents: impl FnOnce(
         },
     );
 }
+fn row_action(ui: &mut egui::Ui, label: &str, folder: bool, enabled: bool) -> egui::Response {
+    let response = ui.add_enabled(
+        enabled,
+        egui::Button::new("")
+            .min_size(egui::vec2(28., 28.))
+            .corner_radius(5),
+    );
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, enabled, label));
+    let center = response.rect.center();
+    let color = ui.style().interact(&response).fg_stroke.color;
+    let stroke = egui::Stroke::new(1.5_f32, color);
+    if folder {
+        let p = |x, y| center + egui::vec2(x, y);
+        ui.painter().add(egui::Shape::line(
+            vec![
+                p(-8., 6.),
+                p(-8., -6.),
+                p(-2., -6.),
+                p(1., -3.),
+                p(8., -3.),
+                p(8., 6.),
+                p(-8., 6.),
+            ],
+            stroke,
+        ));
+    } else {
+        ui.painter().circle_stroke(center, 8., stroke);
+        ui.painter()
+            .circle_filled(center + egui::vec2(0., -4.), 1., color);
+        ui.painter().line_segment(
+            [center + egui::vec2(0., -1.), center + egui::vec2(0., 4.)],
+            stroke,
+        );
+    }
+    response.on_hover_text(label)
+}
+
+fn open_containing_folder(path: &std::path::Path) -> Result<(), String> {
+    windows_fs::validate_path(path)?;
+    let parent = path.parent().ok_or("No containing folder")?;
+    if !parent.is_dir() {
+        return Err("Containing folder is unavailable".into());
+    }
+    let windows = std::env::var_os("WINDIR").ok_or("Windows directory unavailable")?;
+    std::process::Command::new(PathBuf::from(windows).join("explorer.exe"))
+        .arg(parent)
+        .spawn()
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 fn primary_button(label: &str, enabled: bool) -> egui::Button<'_> {
     let text = egui::RichText::new(label).strong();
     let text = if enabled {
@@ -1133,15 +1184,23 @@ impl App {
             return;
         }
         let width =
-            ui.available_width() - ui.spacing().scroll.bar_width - 4. * ui.spacing().item_spacing.x;
-        let reason = (width * 0.29).clamp(155., 400.);
-        let columns = [40., (width - reason - 252.).max(120.), 92., reason, 120.];
+            ui.available_width() - ui.spacing().scroll.bar_width - 5. * ui.spacing().item_spacing.x;
+        let reason = (width * 0.25).clamp(125., 340.);
+        let columns = [
+            40.,
+            (width - reason - 324.).max(120.),
+            92.,
+            reason,
+            120.,
+            72.,
+        ];
         let labels = [
             "",
             "File / folder",
             "Size / type",
             "Reason / assessment",
             "Status",
+            "Actions",
         ];
         egui::Frame::new()
             .fill(ui.visuals().faint_bg_color)
@@ -1198,6 +1257,7 @@ impl App {
                 );
                 ui.painter().rect_filled(rect, 0., fill);
                 ui.push_id(index, |ui| {
+                    let mut actions_left = rect.max.x;
                     ui.allocate_ui_with_layout(
                         egui::vec2(ui.available_width(), 48.),
                         egui::Layout::left_to_right(egui::Align::Center),
@@ -1328,6 +1388,39 @@ impl App {
                                     .on_hover_text(&detail);
                                 }
                             });
+                            actions_left = ui.cursor().min.x;
+                            ui.allocate_ui_with_layout(
+                                egui::vec2(columns[5], 36.),
+                                egui::Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    if row_action(ui, "Details", false, idle).clicked() {
+                                        self.details = Some(e.path.clone());
+                                    }
+                                    let retained = match outcome {
+                                        Some(ItemOutcome::Retained(p)) if p.exists() => Some(p),
+                                        _ => None,
+                                    };
+                                    let location = retained.unwrap_or(&e.path);
+                                    let label = if retained.is_some() {
+                                        "Open recovery folder"
+                                    } else {
+                                        "Open containing folder"
+                                    };
+                                    if row_action(
+                                        ui,
+                                        label,
+                                        true,
+                                        idle && location.parent().is_some(),
+                                    )
+                                    .clicked()
+                                    {
+                                        self.status = match open_containing_folder(location) {
+                                            Ok(()) => "Opened containing folder".into(),
+                                            Err(error) => format!("Could not open folder: {error}"),
+                                        };
+                                    }
+                                },
+                            );
                         },
                     );
                     let cell_rect = egui::Rect::from_min_max(
@@ -1335,7 +1428,7 @@ impl App {
                             rect.min.x + columns[0] + ui.spacing().item_spacing.x,
                             rect.min.y,
                         ),
-                        rect.max,
+                        egui::pos2(actions_left, rect.max.y),
                     )
                     .intersect(ui.clip_rect());
                     let row = ui.interact(
@@ -1862,6 +1955,7 @@ mod selection_tests {
                     "Filters",
                     "File / folder",
                     "Status",
+                    "Actions",
                     "Review selected",
                     "Recoverable",
                     "Permanent",

@@ -985,6 +985,26 @@ mod tests {
         assert!(!app.entries[0].selected);
         click(&mut app, "node_modules");
         assert!(app.entries[0].selected);
+        let action_header = position(&mut app, "Actions");
+        let row_center = position(&mut app, "node_modules");
+        let pos = egui::pos2(action_header.x - 12., row_center.y + 8.);
+        for pressed in [true, false] {
+            frame(
+                &mut app,
+                vec![
+                    Event::PointerMoved(pos),
+                    Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers: Default::default(),
+                    },
+                ],
+            );
+        }
+        assert_eq!(app.details.as_deref(), Some(dir.as_path()));
+        assert!(app.entries[0].selected);
+        app.details = None;
         click(&mut app, "Verified cache");
         assert!(app.entries[1].selected);
         click(&mut app, "Verified cache");

@@ -177,7 +177,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
           cargo test --locked --release --jobs 2 --no-run
           if ($LASTEXITCODE -ne 0) { throw 'Test executable build failed' }
-          $test = Get-ChildItem target/release/deps -Filter 'agent_cleanup-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          $test = Get-ChildItem target/release -Recurse -Filter 'agent_cleanup-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
           if (!$test) { throw 'Missing test executable' }
           ./ops/Build-MSIX.ps1 -PackageName 'AgentCleanup.Validation' -Publisher 'CN=AgentCleanup Validation' -PublisherDisplayName 'AgentCleanup Validation' -PackageVersion '0.2.2.0' -UseDefaultVirtualization
           $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'

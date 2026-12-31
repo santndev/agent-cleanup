@@ -785,6 +785,51 @@ pub fn matching_report(entries: &[Entry]) -> Option<Vec<String>> {
 mod tests {
     use super::*;
     use std::os::windows::fs::FileTimesExt;
+
+    // Run only in a disposable, packaged test installation controlled by CI.
+    #[test]
+    fn msix_virtualization_probe() {
+        let Ok(action) = std::env::var("AGENTCLEANUP_MSIX_PROBE_ACTION") else {
+            return;
+        };
+        extern "system" {
+            fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
+        }
+        let mut length = 0;
+        assert_eq!(unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) }, 122);
+        let result_path = PathBuf::from(std::env::var_os("AGENTCLEANUP_MSIX_PROBE_RESULT").unwrap());
+        let result = std::panic::catch_unwind(|| {
+            let local = local_app_data().unwrap();
+            let cache = local.join("Temp").join("node-compile-cache");
+            match action.as_str() {
+                "retain" | "permanent" => {
+                    assert_eq!(fs::read(cache.join("agentcleanup-fixture.txt")).unwrap(), b"synthetic cache fixture");
+                    let entry = inspect(&local, &cache, "MSIX test fixture".into());
+                    assert!(entry.error.is_none(), "{:?}", entry.error);
+                    match delete(&entry, action == "permanent").unwrap() {
+                        ItemOutcome::Retained(path) => path.display().to_string(),
+                        ItemOutcome::Deleted => "deleted".to_owned(),
+                        other => panic!("unexpected outcome: {other:?}"),
+                    }
+                }
+                "restore" => {
+                    let source = PathBuf::from(std::env::var_os("AGENTCLEANUP_MSIX_PROBE_SOURCE").unwrap());
+                    let review = crate::recycle::review_restore(&source).unwrap();
+                    crate::recycle::restore_reviewed(&review).unwrap().display().to_string()
+                }
+                _ => panic!("unknown probe action"),
+            }
+        });
+        match result {
+            Ok(value) => fs::write(result_path, format!("OK\n{value}")).unwrap(),
+            Err(error) => {
+                let message = error.downcast_ref::<String>().map(String::as_str)
+                    .or_else(|| error.downcast_ref::<&str>().copied()).unwrap_or("panic");
+                fs::write(result_path, format!("ERROR\n{message}")).unwrap();
+                std::panic::resume_unwind(error);
+            }
+        }
+    }
     struct Sandbox(PathBuf);
     impl Sandbox {
         fn new() -> Self {

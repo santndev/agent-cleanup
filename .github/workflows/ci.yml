@@ -25,6 +25,7 @@ concurrency:
   cancel-in-progress: ${{ !inputs.sign_release }}
 jobs:
   windows-gnu:
+    if: ${{ !inputs.build_msix }}
     runs-on: windows-2025
     timeout-minutes: ${{ inputs.sign_release && 90 || 35 }}
     steps:
@@ -151,3 +152,86 @@ jobs:
           name: ${{ vars.STORE_PACKAGE_NAME && 'store-msix' || 'msix-validation' }}
           path: dist/AgentCleanup-x64.msix
           if-no-files-found: error
+
+  probe:
+    if: ${{ inputs.build_msix }}
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: msys2/setup-msys2@44f5200f40cc9c28b5d3fdc83540783f92d61f5e
+        id: msys2
+        with:
+          msystem: MINGW64
+          install: mingw-w64-x86_64-binutils mingw-w64-x86_64-gcc
+          path-type: minimal
+      - name: Build release and package test executable
+        shell: pwsh
+        env:
+          MSYS2_ROOT: ${{ steps.msys2.outputs.msys2-location }}
+        run: |
+          rustup toolchain install 1.101.0-x86_64-pc-windows-gnu --profile minimal
+          rustup override set 1.101.0-x86_64-pc-windows-gnu
+          $env:Path = "$env:MSYS2_ROOT\mingw64\bin;$env:Path"
+          ./ops/Build-Release.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Release build failed' }
+          cargo test --locked --release --jobs 2 --no-run
+          if ($LASTEXITCODE -ne 0) { throw 'Test executable build failed' }
+          $test = Get-ChildItem target/release/deps -Filter 'agent_cleanup-*.exe' | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+          if (!$test) { throw 'Missing test executable' }
+          ./ops/Build-MSIX.ps1 -PackageName 'AgentCleanup.Validation' -Publisher 'CN=AgentCleanup Validation' -PublisherDisplayName 'AgentCleanup Validation' -PackageVersion '0.2.2.0' -UseDefaultVirtualization
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+          $bin = Get-ChildItem $sdk -Directory | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'x64' } | Where-Object { Test-Path (Join-Path $_ 'makeappx.exe') } | Select-Object -First 1
+          $makeappx = Join-Path $bin 'makeappx.exe'
+          & $makeappx unpack /p dist/AgentCleanup-virtualized-test-x64.msix /d dist/probe-layout /o
+          if ($LASTEXITCODE -ne 0) { throw 'Unpacking failed' }
+          Copy-Item -LiteralPath $test.FullName -Destination dist/probe-layout/AgentCleanup.exe -Force
+          & $makeappx pack /d dist/probe-layout /p dist/AgentCleanup-probe.msix /o
+          if ($LASTEXITCODE -ne 0) { throw 'Repacking failed' }
+      - name: Install and probe real cache operations
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $cache = Join-Path $env:LOCALAPPDATA 'Temp\node-compile-cache'
+          $report = Join-Path $env:USERPROFILE 'agentcleanup-msix-probe-result.txt'
+          if (Test-Path -LiteralPath $cache) { throw 'Refusing to touch an existing cache on the runner' }
+          $cert = $null
+          try {
+            $cert = New-SelfSignedCertificate -Type Custom -KeyUsage DigitalSignature -CertStoreLocation Cert:\CurrentUser\My -TextExtension @('2.5.29.37={text}1.3.6.1.5.5.7.3.3','2.5.29.19={text}') -Subject 'CN=AgentCleanup Validation'
+            $store = [Security.Cryptography.X509Certificates.X509Store]::new('TrustedPeople','LocalMachine')
+            $store.Open('ReadWrite'); try { $store.Add($cert) } finally { $store.Close() }
+            $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin'
+            $sign = Get-ChildItem $sdk -Directory | Sort-Object Name -Descending | ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } | Where-Object { Test-Path $_ } | Select-Object -First 1
+            & $sign sign /fd SHA256 /sha1 $cert.Thumbprint dist/AgentCleanup-probe.msix
+            if ($LASTEXITCODE -ne 0) { throw 'Signing failed' }
+            Add-AppxPackage -Path (Resolve-Path dist/AgentCleanup-probe.msix).Path
+            $alias = Join-Path $env:LOCALAPPDATA 'Microsoft\WindowsApps\AgentCleanup.exe'
+            if (!(Test-Path -LiteralPath $alias)) { throw 'Package execution alias missing' }
+            New-Item -ItemType Directory -Path $cache | Out-Null
+            [IO.File]::WriteAllText((Join-Path $cache 'agentcleanup-fixture.txt'),'synthetic cache fixture')
+            $env:AGENTCLEANUP_MSIX_PROBE_RESULT = $report
+            $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'retain'
+            $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+            if (!(Test-Path -LiteralPath $report)) { throw "Probe result missing, exit $($proc.ExitCode)" }
+            $lines = Get-Content -LiteralPath $report
+            Write-Output ($lines -join "`n")
+            if ($lines[0] -ne 'OK') { throw 'Packaged retain failed' }
+            $retained = $lines[1]
+            if (Test-Path -LiteralPath $cache) { throw 'Original cache remains visible outside package' }
+            if (!(Test-Path -LiteralPath (Join-Path $retained 'agentcleanup-fixture.txt'))) { throw 'Recovery is invisible outside package' }
+            Remove-Item -LiteralPath $report
+            $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'restore'
+            $env:AGENTCLEANUP_MSIX_PROBE_SOURCE = $retained
+            $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+            if (!(Test-Path -LiteralPath $report)) { throw "Restore result missing, exit $($proc.ExitCode)" }
+            $lines = Get-Content -LiteralPath $report
+            Write-Output ($lines -join "`n")
+            if ($lines[0] -ne 'OK' -or [IO.File]::ReadAllText((Join-Path $cache 'agentcleanup-fixture.txt')) -ne 'synthetic cache fixture') { throw 'Restore not visible outside package' }
+          } finally {
+            Get-AppxPackage -Name 'AgentCleanup.Validation' | Remove-AppxPackage -ErrorAction SilentlyContinue
+            if ($cert) {
+              $store = [Security.Cryptography.X509Certificates.X509Store]::new('TrustedPeople','LocalMachine')
+              $store.Open('ReadWrite'); try { $store.Remove($cert) } finally { $store.Close() }
+              Remove-Item -LiteralPath ('Cert:\CurrentUser\My\'+$cert.Thumbprint) -ErrorAction SilentlyContinue
+            }
+          }

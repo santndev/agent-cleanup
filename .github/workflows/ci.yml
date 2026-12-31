@@ -217,6 +217,17 @@ jobs:
             Write-Output ($lines -join "`n")
             if ($lines[0] -ne 'OK') { throw 'External managed proposal could not be pinned' }
             Remove-Item -LiteralPath $report
+            $winrtProbe = Join-Path $env:LOCALAPPDATA 'agentcleanup-winrt-probe'
+            if (Test-Path -LiteralPath $winrtProbe) { throw 'Refusing to overwrite an existing WinRT probe' }
+            $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'winrt'
+            $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+            if (!(Test-Path -LiteralPath $report)) { throw "WinRT result missing, exit $($proc.ExitCode)" }
+            $lines = Get-Content -LiteralPath $report
+            Write-Output ($lines -join "`n")
+            if ($lines[0] -ne 'OK') { throw 'Windows.Storage operation failed' }
+            if (!(Test-Path -LiteralPath (Join-Path $winrtProbe 'fixture.txt'))) { throw 'Windows.Storage objects are invisible outside package' }
+            Write-Output 'Windows.Storage objects are visible outside package'
+            Remove-Item -LiteralPath $report
             $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'childidentity'
             $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
             if (!(Test-Path -LiteralPath $report)) { throw "Child identity result missing, exit $($proc.ExitCode)" }

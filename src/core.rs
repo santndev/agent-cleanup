@@ -956,6 +956,39 @@ mod tests {
                     assert!(crate::storage::pin_proposal(&proposal).unwrap().is_some());
                     "external proposal pinned".to_owned()
                 }
+                "winrt" => {
+                    use windows::Storage::{CreationCollisionOption, StorageFolder};
+                    use windows::Win32::System::Com::{
+                        CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED,
+                    };
+                    unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).ok().unwrap() };
+                    {
+                        let folder = StorageFolder::GetFolderFromPathAsync(
+                            &local.to_string_lossy().to_string().into(),
+                        )
+                        .unwrap()
+                        .get()
+                        .unwrap();
+                        let created = folder
+                            .CreateFolderAsync(
+                                &"agentcleanup-winrt-probe".into(),
+                                CreationCollisionOption::FailIfExists,
+                            )
+                            .unwrap()
+                            .get()
+                            .unwrap();
+                        created
+                            .CreateFileAsync(
+                                &"fixture.txt".into(),
+                                CreationCollisionOption::FailIfExists,
+                            )
+                            .unwrap()
+                            .get()
+                            .unwrap();
+                    }
+                    unsafe { CoUninitialize() };
+                    "Windows.Storage created test directory and file".to_owned()
+                }
                 "childidentity" => {
                     let child_report = result_path.with_extension("child.txt");
                     let executable = std::env::current_exe().unwrap();

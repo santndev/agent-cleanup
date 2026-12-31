@@ -810,12 +810,15 @@ mod tests {
             fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
         }
         let mut length = 0;
-        assert_eq!(
-            unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) },
-            122
-        );
         let result_path =
             PathBuf::from(std::env::var_os("AGENTCLEANUP_MSIX_PROBE_RESULT").unwrap());
+        let package_status =
+            unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) };
+        if action == "identity" {
+            fs::write(result_path, package_status.to_string()).unwrap();
+            return;
+        }
+        assert_eq!(package_status, 122);
         let result = std::panic::catch_unwind(|| {
             let local = local_app_data().unwrap();
             let relative = std::env::var("AGENTCLEANUP_MSIX_PROBE_CACHE")
@@ -860,6 +863,24 @@ mod tests {
                         .join("managed-msix-probe.json");
                     assert!(crate::storage::pin_proposal(&proposal).unwrap().is_some());
                     "external proposal pinned".to_owned()
+                }
+                "childidentity" => {
+                    let child_report = result_path.with_extension("child.txt");
+                    let status = Command::new(std::env::current_exe().unwrap())
+                        .args([
+                            "--exact",
+                            "core::tests::msix_virtualization_probe",
+                            "--nocapture",
+                        ])
+                        .env("AGENTCLEANUP_MSIX_PROBE_ACTION", "identity")
+                        .env("AGENTCLEANUP_MSIX_PROBE_RESULT", &child_report)
+                        .status()
+                        .unwrap();
+                    assert!(status.success());
+                    format!(
+                        "child package status: {}",
+                        fs::read_to_string(child_report).unwrap()
+                    )
                 }
                 _ => panic!("unknown probe action"),
             }

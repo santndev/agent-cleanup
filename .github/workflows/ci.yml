@@ -217,6 +217,13 @@ jobs:
             Write-Output ($lines -join "`n")
             if ($lines[0] -ne 'OK') { throw 'External managed proposal could not be pinned' }
             Remove-Item -LiteralPath $report
+            $env:AGENTCLEANUP_MSIX_PROBE_ACTION = 'childidentity'
+            $proc = Start-Process -FilePath $alias -ArgumentList '--exact core::tests::msix_virtualization_probe --nocapture' -PassThru -Wait
+            if (!(Test-Path -LiteralPath $report)) { throw "Child identity result missing, exit $($proc.ExitCode)" }
+            $lines = Get-Content -LiteralPath $report
+            Write-Output ($lines -join "`n")
+            if ($lines[0] -ne 'OK') { throw 'Child identity probe failed' }
+            Remove-Item -LiteralPath $report
             New-Item -ItemType Directory -Path $cache | Out-Null
             [IO.File]::WriteAllText((Join-Path $cache 'agentcleanup-fixture.txt'),'synthetic cache fixture')
             New-Item -ItemType Directory -Path (Join-Path $cache 'deep\empty') -Force | Out-Null
@@ -298,9 +305,10 @@ jobs:
             Write-Output ($lines -join "`n")
             if ($lines[0] -ne 'OK') { throw 'Packaged race or ACL test failed' }
             Get-AppxPackage -Name 'santndev.WorkspaceCleanup' | Remove-AppxPackage
-            & $sign sign /fd SHA256 /sha1 $cert.Thumbprint dist/AgentCleanup-virtualized-test-x64.msix
+            Copy-Item -LiteralPath dist/AgentCleanup-virtualized-test-x64.msix -Destination dist/AgentCleanup-app-signed.msix
+            & $sign sign /fd SHA256 /sha1 $cert.Thumbprint dist/AgentCleanup-app-signed.msix
             if ($LASTEXITCODE -ne 0) { throw 'Signing app package failed' }
-            Add-AppxPackage -Path (Resolve-Path dist/AgentCleanup-virtualized-test-x64.msix).Path
+            Add-AppxPackage -Path (Resolve-Path dist/AgentCleanup-app-signed.msix).Path
             $app = Start-Process -FilePath $alias -PassThru
             Start-Sleep -Seconds 4
             $app.Refresh()
@@ -315,3 +323,9 @@ jobs:
               Remove-Item -LiteralPath ('Cert:\CurrentUser\My\'+$cert.Thumbprint) -ErrorAction SilentlyContinue
             }
           }
+      - name: Upload tested unsigned Store candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: tested-store-candidate
+          path: dist/AgentCleanup-virtualized-test-x64.msix
+          if-no-files-found: error

@@ -102,6 +102,18 @@ fn key(p: &Path) -> String {
 fn inside(p: &Path, root: &Path) -> bool {
     p.starts_with(root)
 }
+#[cfg(feature = "store")]
+pub fn check_restore_scope(path: &Path) -> Result<()> {
+    let local = local_app_data()?;
+    if path
+        .components()
+        .any(|c| c.as_os_str().eq_ignore_ascii_case("appdata"))
+        || inside(&PathBuf::from(key(path)), &PathBuf::from(key(&local)))
+    {
+        return Err("AppData restore requires the portable edition".into());
+    }
+    Ok(())
+}
 fn protected(p: &Path) -> bool {
     protected_path(p, false)
 }
@@ -371,12 +383,17 @@ fn inspect_with_local_root(
         e.workspace = normalized(workspace)?;
         e.path = normalized(path)?;
         windows_fs::validate_volume(&e.workspace)?;
-        let cache_label = local.and_then(|local| local_cache_label(local, &e.workspace, &e.path));
+        let cache_label = local
+            .filter(|_| !cfg!(feature = "store"))
+            .and_then(|local| local_cache_label(local, &e.workspace, &e.path));
         let cache = cache_label.is_some();
         if !cache && local.is_some_and(|root| inside(&e.workspace, root) || inside(&e.path, root)) {
-            return Err(
-                "LocalAppData protected; only supported cache directories may be selected".into(),
-            );
+            return Err(if cfg!(feature = "store") {
+                "AppData cleanup is unavailable in the Store edition"
+            } else {
+                "LocalAppData protected; only supported cache directories may be selected"
+            }
+            .into());
         }
         if protected_path(&e.workspace, cache)
             || protected_path(&e.path, cache)
@@ -517,7 +534,7 @@ pub fn scan(root: &Path) -> Result<Vec<Entry>> {
     windows_fs::validate_volume(&root)?;
     let local = local_app_data().ok();
     if protected(&root) || local.as_ref().is_some_and(|local| inside(&root, local)) {
-        if local.as_ref().is_some_and(|local| *local == root) {
+        if !cfg!(feature = "store") && local.as_ref().is_some_and(|local| *local == root) {
             return Ok(LOCAL_CACHE_FOLDERS
                 .iter()
                 .filter_map(|(relative, label)| {
@@ -1147,6 +1164,16 @@ mod tests {
         assert!(inspect(&drive, &s.0, "".into()).error.is_some());
         assert!(inspect(&s.0, &drive, "".into()).error.is_some());
     }
+    #[cfg(feature = "store")]
+    #[test]
+    fn store_rejects_appdata_scan_and_restore() {
+        let root = local_app_data().unwrap();
+        assert!(scan(&root).is_err());
+        for (name, _) in LOCAL_CACHE_FOLDERS {
+            assert!(check_restore_scope(&root.join(name)).is_err());
+        }
+    }
+
     #[test]
     fn local_cache_scope_is_exact_and_rejects_other_appdata() {
         let sandbox = Sandbox::new();
@@ -1158,6 +1185,11 @@ mod tests {
             fs::create_dir_all(&folder).unwrap();
             fs::write(folder.join("generated.cache"), b"cache").unwrap();
             let entry = inspect_with_local_root(&local, &folder, "".into(), Some(&local));
+            if cfg!(feature = "store") {
+                assert!(entry.error.is_some() && entry.stamp.is_none());
+                assert_eq!(fs::read(folder.join("generated.cache")).unwrap(), b"cache");
+                continue;
+            }
             assert!(entry.error.is_none(), "{relative}: {:?}", entry.error);
             assert_eq!(entry.stamp.unwrap().bytes, 5);
             assert_eq!(entry.reason, label);

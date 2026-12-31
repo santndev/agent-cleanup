@@ -6,6 +6,9 @@ license = "MIT"
 description = "Human-approved cleanup for AI coding agents with recoverable NTFS file operations"
 repository = "https://github.com/santndev/agent-cleanup"
 
+[features]
+store = []
+
 [dependencies]
 eframe = { version = "0.31", default-features = false, features = ["glow", "default_fonts", "accesskit"] }
 rfd = { version = "0.15", default-features = false }

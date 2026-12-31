@@ -596,6 +596,7 @@ impl App {
                                 self.load(path, true);
                             }
                         }
+                        #[cfg(not(feature = "store"))]
                         if ui
                             .add_enabled(idle, egui::Button::new("Local caches"))
                             .on_hover_text(

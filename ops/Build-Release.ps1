@@ -1,5 +1,6 @@
 param(
     [switch]$Offline,
+    [switch]$Store,
     [switch]$SkipTests
 )
 $ErrorActionPreference = 'Stop'
@@ -60,6 +61,7 @@ END
     $env:RUSTFLAGS = $null
     $env:CARGO_ENCODED_RUSTFLAGS = @("--remap-path-prefix=$root=/agent-cleanup", "--remap-path-prefix=$cargoHome=/cargo", "--remap-path-prefix=$rustupHome=/rustup", "--remap-path-prefix=$target=/target", '-C','codegen-units=2') -join [char]31
     $common = @('--locked','--release','--jobs','2')
+    if ($Store) {$common += @('--features','store')}
     if ($Offline) {$common += '--offline'}
     if (!$SkipTests) {
         & $cargo.Source test @common -- --test-threads=2
@@ -70,6 +72,7 @@ END
     $binary = Join-Path $target 'release\agent-cleanup.exe'
     if (!(Test-Path -LiteralPath $binary)) {throw 'Release EXE missing.'}
     $directory = Join-Path $root 'dist'
+    if ($Store) {$directory = Join-Path $directory 'store'}
     New-Item -ItemType Directory -Path $directory -Force | Out-Null
     $out = Join-Path $directory 'AgentCleanup.exe'
     Copy-Item -LiteralPath $binary -Destination $out -Force

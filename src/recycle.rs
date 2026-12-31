@@ -78,6 +78,11 @@ pub fn restore_destination(source: &Path) -> Result<PathBuf> {
     let parent = folder.parent().ok_or("Missing original parent")?;
     let target = parent.join(source.strip_prefix(folder).map_err(|e| e.to_string())?);
     windows_fs::validate_path(&target)?;
+    #[cfg(feature = "store")]
+    {
+        crate::core::check_restore_scope(source)?;
+        crate::core::check_restore_scope(&target)?;
+    }
     Ok(target)
 }
 

@@ -596,6 +596,7 @@ impl App {
                                 self.load(path, true);
                             }
                         }
+                        #[cfg(not(feature = "store"))]
                         if ui
                             .add_enabled(idle, egui::Button::new("Local caches"))
                             .on_hover_text(
@@ -1267,6 +1268,8 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "AgentCleanup",
         eframe::NativeOptions {
+            #[cfg(feature = "store")]
+            renderer: eframe::Renderer::Wgpu,
             viewport: egui::ViewportBuilder::default()
                 .with_icon(
                     eframe::icon_data::from_png_bytes(include_bytes!(

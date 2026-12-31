@@ -1255,14 +1255,17 @@ mod tests {
         fs::create_dir_all(redirected.join("go-build")).unwrap();
         fs::create_dir(redirected.join("arbitrary")).unwrap();
         let redirected = normalized(&redirected).unwrap();
-        assert!(inspect_with_local_root(
-            &redirected,
-            &redirected.join("go-build"),
-            "".into(),
-            Some(&redirected)
-        )
-        .error
-        .is_none());
+        assert_eq!(
+            inspect_with_local_root(
+                &redirected,
+                &redirected.join("go-build"),
+                "".into(),
+                Some(&redirected)
+            )
+            .error
+            .is_some(),
+            cfg!(feature = "store")
+        );
         assert!(inspect_with_local_root(
             &redirected,
             &redirected.join("arbitrary"),

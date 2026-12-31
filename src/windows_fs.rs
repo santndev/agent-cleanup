@@ -321,6 +321,9 @@ pub fn pin_ancestors(expected: &[Anchor]) -> Result<Vec<File>> {
     Ok(guards)
 }
 fn open_confirmed(node: &Node, write_sharing: bool) -> Result<File> {
+    open_confirmed_inner(node, write_sharing, false)
+}
+fn open_confirmed_inner(node: &Node, write_sharing: bool, synchronize: bool) -> Result<File> {
     let share = if write_sharing {
         FILE_SHARE_READ | FILE_SHARE_WRITE
     } else {
@@ -328,6 +331,11 @@ fn open_confirmed(node: &Node, write_sharing: bool) -> Result<File> {
     };
     let access = FILE_READ_ATTRIBUTES
         | DELETE
+        | if synchronize {
+            windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE
+        } else {
+            0
+        }
         | if node.directory {
             FILE_READ_DATA | READ_CONTROL
         } else {
@@ -378,6 +386,55 @@ fn rename_with_root(
         (*info).RootDirectory = root;
         (*info).FileNameLength = (name.len() * 2) as u32;
         std::ptr::copy_nonoverlapping(name.as_ptr(), (*info).FileName.as_mut_ptr(), name.len());
+        if !root.is_null() {
+            #[repr(C)]
+            struct IoStatus {
+                status: isize,
+                information: usize,
+            }
+            #[link(name = "ntdll")]
+            extern "system" {
+                fn NtSetInformationFile(
+                    file: windows_sys::Win32::Foundation::HANDLE,
+                    status: *mut IoStatus,
+                    information: *mut std::ffi::c_void,
+                    length: u32,
+                    class: u32,
+                ) -> i32;
+                fn RtlNtStatusToDosError(status: i32) -> u32;
+            }
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn WaitForSingleObject(
+                    handle: windows_sys::Win32::Foundation::HANDLE,
+                    milliseconds: u32,
+                ) -> u32;
+            }
+            let mut io = IoStatus {
+                status: 0,
+                information: 0,
+            };
+            let mut status = NtSetInformationFile(
+                file.as_raw_handle(),
+                &mut io,
+                info.cast(),
+                length as u32,
+                10,
+            );
+            if status == 0x103 {
+                if WaitForSingleObject(file.as_raw_handle(), u32::MAX) != 0 {
+                    return Err("Could not wait for pending directory-relative rename".into());
+                }
+                status = std::ptr::read_volatile(&io.status) as i32;
+            }
+            if status != 0 {
+                return Err(format!(
+                    "Directory-relative rename failed: Windows error {} (NTSTATUS {status:#x})",
+                    RtlNtStatusToDosError(status)
+                ));
+            }
+            return Ok(());
+        }
         if SetFileInformationByHandle(
             file.as_raw_handle(),
             FileRenameInfo,
@@ -440,7 +497,7 @@ fn move_file_inner(
     }
     validate_path(destination)?;
     validate_volume(destination)?;
-    let file = open_confirmed(node, false)?;
+    let file = open_confirmed_inner(node, false, require_physical)?;
     before_move()?;
     if require_physical {
         rename_to_physical_parent(&file, destination)?;
@@ -511,7 +568,11 @@ fn clone_directory(
             | FILE_READ_DATA
             | FILE_WRITE_ATTRIBUTES
             | READ_CONTROL
-            | if allow_rename { DELETE } else { 0 },
+            | if allow_rename {
+                DELETE | windows_sys::Win32::Storage::FileSystem::SYNCHRONIZE
+            } else {
+                0
+            },
         FILE_SHARE_READ | FILE_SHARE_WRITE,
     )?;
     let copy = node_from_handle(destination, &guard)?;
